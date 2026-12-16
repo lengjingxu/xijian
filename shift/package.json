@@ -1,0 +1,36 @@
+{
+  "name": "shift",
+  "version": "1.0.0",
+  "description": "席间 · 本地门店值班助手",
+  "main": "server.mjs",
+  "scripts": {
+    "test": "node --test test.mjs",
+    "start": "node server.mjs",
+    "build": "node build.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@radix-ui/react-slot": "^1.5.3",
+    "@tailwindcss/cli": "^4.3.5",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "esbuild": "^0.28.2",
+    "jsqr": "^1.4.0",
+    "lucide-react": "^1.93.0",
+    "playwright-core": "^1.66.0",
+    "pptxgenjs": "^4.0.1",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5",
+    "tw-animate-css": "^1.5.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  }
+}

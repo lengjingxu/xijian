@@ -1,0 +1,11 @@
+node_modules/
+data/
+*.sqlite*
+.env*
+*.db
+*.log
+*.bak
+.DS_Store
+*.zip
+*.step
+*.blend*
