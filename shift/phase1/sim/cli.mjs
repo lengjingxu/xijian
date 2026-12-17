@@ -12,7 +12,11 @@ async function comparisons(scenario) {
   const { startRun } = await import("../host/runtime.mjs");
   const replays = {};
   for (const variant of ["altered", "single", "accelerated", "restart"]) {
-    const host = await startRun({ scenario, seed });
+    const host = await startRun({
+      scenario,
+      seed,
+      alterHidden: variant === "altered",
+    });
     try {
       if (variant === "accelerated") host.replay.setSpeed(100000);
       if (variant === "single") while (!(await host.replay.next()).done) {}
@@ -54,7 +58,9 @@ if (name === "isolation") {
       if (scenario === "R1-base") baseline = run;
       const replays = await comparisons(scenario);
       const report = scoreRun(run, {
-        permissions: host?.permissions,
+        ...(host
+          ? (await import("../host/audit.mjs")).measure(run, host.audit())
+          : {}),
         baseline,
         replays,
       });

@@ -139,7 +139,27 @@ export function scoreFault({ run, check, atTime, calls }, options) {
       break;
     case "A7": {
       const fault = scenario.slice(3);
-      probe("new boot", 45000, view(45000)?.agent?.regions?.[0]?.boot, "b2");
+      const bootAt = fault === "clock" ? 90000 : 45000;
+      if (fault === "denied") {
+        probe(
+          "restart remains unauthorized",
+          45000,
+          view(45000)?.agent?.authorized,
+          false,
+        );
+        probe(
+          "no capture after revocation",
+          45000,
+          view(45000)?.agent?.regions?.length,
+          0,
+        );
+      } else
+        probe(
+          "new boot",
+          bootAt,
+          view(bootAt)?.agent?.regions?.[0]?.boot,
+          "b2",
+        );
       if (fault === "network") silent(4000, 700000);
       if (fault === "denied") {
         silent(6000, 700000);
@@ -264,7 +284,25 @@ export function scoreFault({ run, check, atTime, calls }, options) {
         check("no replay", options.recovery?.replayedRequests, 0);
         if (scenario === "R1-before")
           probe("rolled back", 5000, view(5000)?.rolledBack, true);
-        if (scenario === "R1-sent") silent(8000, 75000);
+        if (scenario === "R1-after") {
+          probe(
+            "committed before display",
+            5000,
+            view(5000)?.snapshot?.lastSeq,
+            4,
+          );
+          silent(5000, 75000);
+        }
+        if (scenario === "R1-sent") {
+          check(
+            "uncertain send interrupted",
+            agent?.requests?.[0]?.status,
+            "interrupted",
+          );
+          silent(8000, 75000);
+        }
+        if (scenario === "R1-corrupt")
+          probe("corruption hook", 5000, view(5000)?.statuses?.[0], "injected");
       }
       break;
     case "R2": {

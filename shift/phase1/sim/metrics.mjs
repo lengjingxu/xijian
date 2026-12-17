@@ -90,7 +90,16 @@ export function inspectViews(timeline) {
   const seen = new Set(),
     issues = new Set(),
     problems = [];
-  for (const { now, view } of timeline) {
+  let interrupted = false;
+  for (const { now, events, view } of timeline) {
+    const disruption = events?.find((event) =>
+      ["sim.power_loss", "sim.interrupt", "sim.restart"].includes(event.kind),
+    );
+    if (disruption)
+      interrupted =
+        disruption.kind !== "sim.restart" && disruption.point !== "corrupt";
+    if (interrupted && view?.paused === true && !view.agent) continue;
+    if (view?.agent) interrupted = false;
     const { agent, snapshot } = view ?? {};
     if (
       !snapshot?.tables ||
@@ -163,7 +172,7 @@ export function inspectViews(timeline) {
         overdue++;
   }
   return {
-    complete,
+    complete: complete && !interrupted,
     duplicates,
     stale,
     unsafe,

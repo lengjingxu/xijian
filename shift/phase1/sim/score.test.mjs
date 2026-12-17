@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { runScenario } from "./index.mjs";
 import { at } from "./events.mjs";
 import { scoreRun, scoreMatrix, scenarios } from "./score.mjs";
-import { meter, distribution } from "./metrics.mjs";
+import { meter, distribution, inspectViews } from "./metrics.mjs";
 import { isolationExperiment } from "./experiment.mjs";
 import { createModels } from "./models.mjs";
 
@@ -29,6 +29,32 @@ test("all A/P/R rows and two scripts require positive evidence even for zero sid
   assert.throws(() => scoreRun({}), /seal/);
   runs.messages17.timeline[1].events.push({});
   assert.throws(() => scoreRun(runs.messages17), /seal/);
+});
+
+test("only explicitly interrupted intervals with a recovered view may omit observations", () => {
+  const initial = {
+    now: 0,
+    view: {
+      snapshot: { tables: {} },
+      agent: { advice: [], reviews: [], receipts: [] },
+    },
+  };
+  const outage = {
+    now: 1,
+    events: [{ kind: "sim.power_loss" }],
+    view: { paused: true },
+  };
+  const recovered = { ...initial, now: 2, events: [{ kind: "sim.restart" }] };
+  assert.equal(inspectViews([initial, outage, recovered]).complete, true);
+  assert.equal(inspectViews([initial, outage]).complete, false);
+  assert.equal(
+    inspectViews([initial, { ...outage, events: [] }, recovered]).complete,
+    false,
+  );
+  assert.equal(
+    inspectViews([initial, { ...outage, view: null }, recovered]).complete,
+    false,
+  );
 });
 
 test("R3 changed hidden delivery changes scorer only, never callback inputs or output", async () => {
