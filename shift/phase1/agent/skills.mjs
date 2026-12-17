@@ -1,0 +1,195 @@
+import { hash, id, time } from "./gate.mjs";
+
+const minute = 60_000;
+const present = (value, now) => time(value) && value <= now;
+const list = (value) => (Array.isArray(value) ? value : Object.values(value || {}));
+const refs = (...values) => [...new Set(values.flat().filter(id))];
+const active = (value, storeKey) =>
+  value &&
+  (!value.storeKey || value.storeKey === storeKey) &&
+  !value.archived &&
+  !value.ended &&
+  value.endedAt == null &&
+  value.authorized !== false;
+
+function lineFacts(bill, now) {
+  const verified = bill.verifiedAt ?? bill.receivedAt;
+  const until = present(verified, now)
+    ? Math.min(verified + 5 * minute, bill.validUntil ?? Infinity)
+    : 0;
+  return list(bill.lines).flatMap((line) => {
+    const count = Number(line.count ?? line.qty);
+    const delivered = Number(line.confirmedServed ?? line.deliveredQty ?? 0);
+    const remaining = count - Number(line.retiredQty ?? 0) - delivered;
+    if (
+      !id(line.lineId) ||
+      line.retired ||
+      line.status === "draft" ||
+      line.status === 1 ||
+      line.conflict ||
+      !Number.isFinite(remaining) ||
+      remaining < 0 ||
+      delivered < 0 ||
+      line.authorized === false
+    )
+      return [];
+    const called = present(line.calledAt, now);
+    const start = line.calledAt ?? line.orderedAt ?? bill.orderedAt;
+    return [
+      {
+        bill: bill.bill ?? bill.billId,
+        lineId: line.lineId,
+        remaining,
+        delivered,
+        orderedAt: present(start, now) ? start : null,
+        marked: line.marked === true,
+        held: !called && (line.held || line.serving === 2 || line.serving === "later"),
+        chasedAt: line.chasedAt,
+        until: line.stale || bill.stale || bill.coverage === "header" ? 0 : until,
+        evidence: refs(bill.eventId, line.eventId, line.evidence),
+      },
+    ];
+  });
+}
+
+export function project(snapshot, now) {
+  const rows = new Map();
+  for (const table of list(snapshot.tables)) {
+    const { tableKey, cycle, occupancy, bindingRev } = table;
+    if (
+      !id(tableKey) ||
+      !id(cycle) ||
+      !id(occupancy) ||
+      !time(bindingRev) ||
+      !active(table, snapshot.storeKey)
+    )
+      continue;
+    const current = snapshot.cycles?.[cycle];
+    if (
+      !active(current, snapshot.storeKey) ||
+      (current.cycle && current.cycle !== cycle) ||
+      current.conflict ||
+      current.binding === "recheck" ||
+      table.conflict ||
+      table.binding === "recheck" ||
+      current.bindingPending
+    )
+      continue;
+    const bills = [];
+    const linked = current.bills ?? current.billIds ?? [];
+    for (const key of new Set(linked)) {
+      if (!id(key)) continue;
+      const bill = snapshot.bills?.[key];
+      if (
+        !active(bill, snapshot.storeKey) ||
+        (bill.cycle && bill.cycle !== cycle) ||
+        bill.binding === "recheck" ||
+        bill.conflict
+      )
+        continue;
+      bills.push({ ...bill, bill: key });
+    }
+    if (bills.length !== linked.length) continue;
+    const lines = bills.flatMap((bill) => lineFacts(bill, now));
+    const paymentConflict =
+      current.paymentConflict === true ||
+      bills.some((bill) => bill.status === "checkout_reversed" || bill.paymentConflict);
+    const paid =
+      !paymentConflict &&
+      (current.paid === true ||
+        present(current.paidAt, now) ||
+        current.payment === "verified" ||
+        (bills.length > 0 && bills.every((bill) => bill.status === "checked_out")) ||
+        (current.noOrder === true && !bills.length));
+    const leftAt = current.leftAt ?? current.departedAt;
+    const awayAt = current.awayAt;
+    const seatedAt = current.seatedAt;
+    if (
+      [leftAt, awayAt, seatedAt, current.returnedAt].some(
+        (value) => value != null && !present(value, now),
+      )
+    )
+      continue;
+    const identity = { tableKey, cycle, occupancy, bindingRev };
+    const row = {
+      ...identity,
+      scope: hash(identity),
+      seatedAt,
+      leftAt,
+      awayAt,
+      returnedAt: current.returnedAt,
+      greeted: current.greeted === true || present(current.greetedAt, now),
+      ordered:
+        current.ordered === true ||
+        lines.length > 0 ||
+        bills.some((bill) => ["ordered", "checked_out", "checkout_reversed"].includes(bill.status)),
+      noOrder: current.noOrder === true && !bills.length,
+      paid,
+      paymentConflict,
+      cleaned: current.cleaned === true || present(current.cleanedAt, now),
+      chasedAt: current.chasedAt,
+      lines,
+      evidence: refs(
+        current.eventId,
+        current.evidence,
+        table.eventId,
+        bills.map((bill) => bill.eventId),
+      ),
+      rev: [table.rev, current.rev, ...bills.map((bill) => bill.sourceVersion)],
+    };
+    row.stamp = hash(row);
+    rows.set(tableKey, row);
+  }
+  return rows;
+}
+
+export function business(row, now, absent = false) {
+  const tasks = [];
+  const add = (action, reason, at, after, priority, extra = {}) =>
+    tasks.push({ action, reason, at, after, priority, evidence: row.evidence, ...extra });
+  if (row.paymentConflict || (row.leftAt != null && !row.paid)) {
+    add(
+      "payment",
+      row.paymentConflict
+        ? "结算记录有变动，建议店长私下核对。"
+        : "已登记离席，账款状态待核，请店长私下核对。",
+      now,
+      60,
+      0,
+      { basis: row.paymentConflict ? "conflict" : "unknown", text: true },
+    );
+  }
+  if (row.leftAt != null || row.awayAt != null || absent) return tasks;
+  if (!row.ordered && !row.greeted && time(row.seatedAt)) {
+    add(
+      "welcome",
+      row.noOrder ? "已落座且明确未点单，请核实接待并留意点单。" : "已落座，请核实是否接待。",
+      row.seatedAt + minute,
+      120,
+      2,
+      { basis: [row.seatedAt, row.noOrder] },
+    );
+  }
+  const first = !row.lines.some((line) => line.delivered > 0);
+  for (const line of row.lines) {
+    if (line.held || line.remaining <= 0 || (!line.marked && !time(line.orderedAt))) continue;
+    const chased = Math.max(row.chasedAt ?? -Infinity, line.chasedAt ?? -Infinity);
+    const deadline = line.marked ? now : line.orderedAt + (first ? 12 : 20) * minute;
+    const at = Math.max(deadline, chased + 5 * minute);
+    const reason = line.marked
+      ? "已划菜，尚无完整送达确认，建议核实。"
+      : first
+        ? "首菜等待已到时，请核实是否送到。"
+        : "余菜等待已到时，请核实送达情况。";
+    add("chase", reason, at, 300, 2, {
+      target: [line.bill, line.lineId],
+      basis: [line.marked, line.remaining, first, line.orderedAt, line.chasedAt, row.chasedAt],
+      evidence: refs(row.evidence, line.evidence),
+      until: line.until,
+      text: at <= now,
+      marked: line.marked,
+      started: line.orderedAt,
+    });
+  }
+  return tasks;
+}
