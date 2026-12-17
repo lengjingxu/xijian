@@ -156,7 +156,7 @@ export function project(snapshot, now) {
         current.evidence,
         table.eventId,
         bills.map((bill) => bill.eventId),
-      ),
+      ).slice(-12),
       rev: [table.rev, current.rev, ...bills.map((bill) => bill.sourceVersion)],
     };
     row.stamp = hash(row);

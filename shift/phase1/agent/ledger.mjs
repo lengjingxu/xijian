@@ -100,6 +100,8 @@ export function ledger(state) {
       record("schedule", review, now);
     }
     const changed = review.stamp !== row.stamp;
+    if (task.action === "chase" && task.until <= now && review.state === "scheduled")
+      hide(review, now, "stale");
     if (changed) {
       if (review.state === "queued") pending(review, now, "superseded");
       review.stamp = row.stamp;

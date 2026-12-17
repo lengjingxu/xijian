@@ -61,6 +61,7 @@ export function createAgent({
         counters: { ...counts(), byTable: {} },
         cursors: [],
         clues: {},
+        suspended: {},
         lastStart: -3000,
         lastVision: {},
         streak: 0,
@@ -84,7 +85,7 @@ export function createAgent({
     return { version: 1, state: copy, digest: hash(copy) };
   }
   function persist() {
-    if (save) save(snapshot());
+    if (save && save(snapshot()) === false) throw Error("checkpoint_rejected");
   }
   function permitted(now) {
     return trusted && time(now) && now >= state.now && state.authorized && now < state.authUntil;
@@ -97,7 +98,7 @@ export function createAgent({
       advice: allowed ? state.advice.filter((item) => item.expiresAt > now) : [],
       reviews: allowed ? state.reviews : [],
       receipts: allowed ? state.receipts : [],
-      changes: state.changes,
+      changes: allowed ? state.changes : [],
       counters: state.counters,
       requests: state.requests,
       errors: state.errors,
@@ -130,6 +131,9 @@ export function createAgent({
   function stop(reason, now) {
     state.generation++;
     state.clues = {};
+    for (const row of rows.values()) state.suspended[row.tableKey] = row.stamp;
+    rows.clear();
+    gate.reset();
     for (const review of [...state.reviews]) book.cancel(review, now, reason);
     queue.clear();
     regions.clear();
@@ -162,6 +166,8 @@ export function createAgent({
         delete state.clues[key];
     }
     for (const row of rows.values()) {
+      if (state.suspended[row.tableKey] === row.stamp && !state.clues[row.tableKey]) continue;
+      delete state.suspended[row.tableKey];
       const tasks = serviceTasks(row, now, state.clues[row.tableKey]);
       const wanted = new Set(tasks.map((task) => hash([task.action, task.target])));
       for (const review of [...state.reviews])
@@ -175,8 +181,13 @@ export function createAgent({
         )
           book.pending(review, now, "expired");
         if (review.state === "queued" && !state.online) book.pending(review, now, "offline");
-        if (review.state === "queued" && !review.sent && row.tableKey !== observed)
-          schedule(row.tableKey, now, review.priority, { text: true });
+        if (
+          review.state === "queued" &&
+          !review.sent &&
+          row.tableKey !== observed &&
+          review.action !== "recheck"
+        )
+          schedule(row.tableKey, now, review.priority, { text: true, dueAt: review.dueAt });
       }
     }
     book.expire(now);
@@ -221,12 +232,34 @@ export function createAgent({
         }
         delete state.backoff.camera;
         const token = identity(result);
-        regions.set(tableKey, { device, token });
+        regions.set(tableKey, { device, token, at: now });
         fresh.set(tableKey, result);
         if (queue.get(tableKey)?.visual && queue.get(tableKey).visual !== token) queue.delete(tableKey);
-        if (result.changed && state.online)
+        if (
+          result.changed &&
+          state.online &&
+          result.capturedAt >=
+            Math.max(
+              rows.get(tableKey)?.seatedAt ?? 0,
+              rows.get(tableKey)?.returnedAt ?? 0,
+              rows.get(tableKey)?.leftAt ?? 0,
+            )
+        )
           schedule(tableKey, now, rows.get(tableKey)?.leftAt != null ? 1 : 3, { visual: token });
       }
+    }
+    for (const [key, region] of regions) {
+      if (now - region.at < 1000 || fresh.has(key)) continue;
+      gate.reset(key);
+      regions.delete(key);
+      if (queue.get(key)?.visual) queue.delete(key);
+      const review = state.reviews.find((item) => item.tableKey === key && item.action === "recheck");
+      if (review) book.hide(review, now, "missing");
+      reject("missing", key, "camera", now);
+    }
+    for (const review of state.reviews) {
+      if (review.action === "recheck" && review.state === "pending" && !fresh.has(review.tableKey))
+        review.pendingReason = "manual";
     }
     return fresh;
   }
@@ -253,7 +286,12 @@ export function createAgent({
     const job =
       state.streak >= 3
         ? oldest
-        : ready.sort((first, second) => first.priority - second.priority || compare(first, second))[0];
+        : ready.sort(
+            (first, second) =>
+              first.priority - second.priority ||
+              (first.dueAt ?? forever) - (second.dueAt ?? forever) ||
+              compare(first, second),
+          )[0];
     state.streak = job === oldest ? 0 : state.streak + 1;
     queue.delete(job.tableKey);
     return job;
@@ -378,7 +416,6 @@ export function createAgent({
   async function tick({
     now = clock(),
     snapshot: view,
-    events = [],
     frames = [],
     online = view?.online,
     authorized = view?.authorized,
@@ -408,6 +445,8 @@ export function createAgent({
       trusted = false;
       state.generation++;
       queue.clear();
+      regions.clear();
+      gate.reset();
       reject("clock");
       return inspect();
     }
@@ -444,10 +483,17 @@ export function createAgent({
     else delete state.backoff.network;
     if (screen === false) fault("screen", "display", now);
     if (screen === true) delete state.backoff.screen;
-    rows = project(view, now);
+    const next = project(view, now);
+    for (const [key, row] of rows)
+      if (next.get(key)?.scope !== row.scope) {
+        gate.reset(key);
+        regions.delete(key);
+      }
+    rows = next;
     reconcile(now);
     const fresh = samples(frames, now);
-    const job = choose(now, fresh);
+    const released = frames.every((frame) => !frame?.busy && frame?.closed !== false);
+    const job = released && choose(now, fresh);
     if (job) await run(job, fresh.get(job.tableKey), now);
     persist();
     return inspect();

@@ -4,6 +4,88 @@ import { createAgent } from "./index.mjs";
 
 const remains = { visible: true, seated: false, remains: true };
 const seated = { visible: true, seated: true, remains: null };
+
+test("A7 busy, unclosed or missing camera cannot supply evidence, business deadlines stay local", async () => {
+  for (const failed of [{ frame: { busy: true } }, { frame: { closed: false } }, { frames: [] }]) {
+    const model = scene();
+    Object.assign(model.current, { departedAt: null, paymentVerified: false });
+    await model.tick(0, 0);
+    await model.tick(1000);
+    await model.tick(2000);
+    const stopped = await model.tick(3000, 1, failed);
+    assert.equal(stopped.counters.V, 0);
+    assert.ok(["missing", "busy"].includes(stopped.errors.at(-1).reason));
+    const due = await model.tick(60000, 1, failed);
+    assert.equal(due.advice[0].action, "welcome");
+    assert.equal(due.counters.D, 0);
+    for (const at of [61000, 62000, 63000, 64000]) await model.tick(at);
+    const view = model.agent.inspect();
+    assert.equal(view.counters.V, 0);
+    assert.deepEqual(
+      view.reviews.map((item) => item.action),
+      ["welcome"],
+    );
+  }
+});
+
+test("A5/A7 close before observing, then no frame at review means manual only", async () => {
+  const calls = [];
+  const model = scene({
+    observe() {
+      calls.push("V");
+      return remains;
+    },
+    decide(input) {
+      calls.push("D");
+      return input;
+    },
+  });
+  for (const at of [0, 1000, 2000]) await model.tick(at, 0, { frame: { closed: false } });
+  assert.deepEqual(calls, []);
+  for (const at of [3000, 4000, 5000, 6000]) {
+    calls.push("close");
+    await model.tick(at, Number(at > 3000), { frame: { closed: true } });
+  }
+  assert.deepEqual(calls.slice(-3), ["close", "V", "D"]);
+  const view = await model.advance(186000);
+  assert.equal(view.reviews[0].pendingReason, "manual");
+  assert.equal(view.counters.V, 1);
+  assert.equal(view.counters.D, 1);
+  assert.equal(model.current.cleanedAt, undefined);
+});
+
+test("A7/P3 recovery discards old samples after lost authority and table reuse", async () => {
+  const model = scene();
+  await model.start();
+  await model.tick(4000, 1, { frame: { busy: true } });
+  model.snapshot.tables.T1 = { tableKey: "T1", cycle: "C2", occupancy: "O2", bindingRev: 2 };
+  model.snapshot.cycles.C2 = { seatedAt: 5000 };
+  await model.tick(5000, 1, { authorized: false });
+  model.restart();
+  for (const at of [6000, 7000, 8000, 9000]) await model.tick(at, 0, { authorized: false });
+  const recovered = await model.tick(10000, 0, { authorized: true, authRev: 2 });
+  assert.equal(recovered.counters.V, 1);
+  assert.equal(recovered.advice.length, 0);
+  assert.equal(recovered.reviews.length, 1);
+  assert.equal(recovered.reviews[0].cycle, "C2");
+  assert.equal(recovered.reviews[0].action, "welcome");
+});
+
+test("A6/R2 scene decision must cite exact temporary references and may never dispatch or acknowledge", async () => {
+  for (const answer of [
+    { action: "dispatch" },
+    { action: "ack" },
+    { after: 1 },
+    { evidence: ["E1"] },
+    { tool: "write" },
+  ]) {
+    const model = scene({ decide: (input) => ({ ...input, ...answer }) });
+    const view = await model.start();
+    assert.equal(view.requests.at(-1).status, "invalid");
+    assert.equal(view.advice.length, 0);
+    assert.equal(view.receipts.length, 0);
+  }
+});
 function scene(options = {}) {
   let now = 0,
     seq = 0;

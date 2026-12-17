@@ -89,6 +89,7 @@ export function createGate({ cursors = [], calibration } = {}) {
       for (const [tableKey, zone] of zones) if (zone.device === device) zones.delete(tableKey);
       return [{ device, reason }];
     }
+    if (id(device) && (frame.busy || frame.closed === false)) return reset("busy");
     if (
       !id(device) ||
       !id(boot) ||
@@ -125,12 +126,17 @@ export function createGate({ cursors = [], calibration } = {}) {
     Object.assign(cursor, { frameSeq, capturedAt, background });
     if (frame.moved || frame.anchorShift) cursor.moved = true;
     if (cursor.moved) return reset("moved");
-    if (frame.busy) return reset("busy");
     if (frame.live !== true || frame.cached) return reset("frozen");
     if (frame.globalLight || frame.overexposed || jump) return reset("light");
     if (frame.orientation != null && frame.orientation !== 0) return reset("orientation");
     const keys = regions.map((region) => region?.tableKey);
     if (!keys.every(id) || new Set(keys).size !== keys.length) return reset("region");
+    for (const [tableKey, zone] of zones) {
+      if (zone.device === device && !keys.includes(tableKey)) {
+        zones.delete(tableKey);
+        output.push({ tableKey, device, reason: "missing" });
+      }
+    }
     for (const region of regions) {
       const { tableKey, cells, excluded = [], sample } = region;
       const stamp = { device, boot, regionRev, tableKey, frameSeq, capturedAt };
@@ -170,6 +176,7 @@ export function createGate({ cursors = [], calibration } = {}) {
   }
   return {
     sample,
+    reset: (tableKey) => (tableKey ? zones.delete(tableKey) : zones.clear()),
     cursors: () => Array.from(devices.values()),
     inspect: () =>
       Array.from(zones.values(), (zone) => ({
