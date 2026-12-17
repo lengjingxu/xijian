@@ -5,6 +5,7 @@ import { problem, service } from "./cycles.mjs";
 import { order, adjustment, progress, freeze } from "./orders.mjs";
 import { relation, describe } from "./relations.mjs";
 export { businessDay };
+export { mapMeituan } from "./meituan.mjs";
 
 function apply(state, event) {
   if (event.kind === "receipt_conflict")
