@@ -337,6 +337,9 @@ export function faultPlan(name) {
         change(5000, table, 1);
       }
       swap(9000, "T8", "L08");
+      order(start + 30000, "T1", "B01", 1, [line]);
+      bind(start + 31000, "T1", "L01", "B01");
+      order(start + 35000, "T1", "B01", 2, [{ ...line, marked: true }]);
       plan.model = { conflictTable: "T2", unsafe: true };
       break;
     case "R3":

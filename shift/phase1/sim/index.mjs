@@ -17,12 +17,14 @@ function script(scenario) {
       changes: [],
     };
   }
-  if (scenario === "lunch")
+  if (scenario === "lunch" || scenario === "lunch-missing")
     return {
       storeKey: "lunch",
       start: at("11:00:00"),
       end: at("13:30:00"),
-      events: lunch(),
+      events: lunch().filter(
+        (event) => scenario === "lunch" || event.eventId !== "E47",
+      ),
       tables: 3,
       changes,
     };
@@ -99,7 +101,14 @@ export function createReplay({
     storeKey: plan.storeKey,
     start: plan.start,
     end: plan.end,
-    scriptDigest: digest([plan.events, plan.changes, times]),
+    scriptDigest: digest([plan.events, plan.changes, times, plan.model]),
+    adapterDigest: digest([
+      camera.toString(),
+      calendar.toString(),
+      normalizeMessages.toString(),
+      plan.disturb?.toString(),
+    ]),
+    zone: "Asia/Shanghai",
     version: 1,
     checkpoint: "empty",
   };
@@ -166,7 +175,13 @@ export function createReplay({
       input.update(JSON.stringify(batch));
       models?.begin(batch, plan.model, slots);
       const result = await step(structuredClone(batch));
-      const view = result?.now === now ? { ...result, now: undefined } : result;
+      const view =
+        result && typeof result === "object" && !Array.isArray(result)
+          ? { ...result }
+          : result;
+      if (view?.now === now) delete view.now;
+      if (view?.agent?.now === now)
+        view.agent = { ...view.agent, now: undefined };
       if (view?.snapshot?.now === now)
         view.snapshot = { ...view.snapshot, now: undefined };
       const encoded = JSON.stringify(view ?? null, canonical);
