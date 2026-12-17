@@ -2,11 +2,28 @@ import { openLedger } from "./ledger.mjs";
 import { id, instant, normalize, businessDay } from "./events.mjs";
 import { problem, service } from "./cycles.mjs";
 
+import { order, adjustment, progress, freeze } from "./orders.mjs";
+import { relation, describe } from "./relations.mjs";
 export { businessDay };
 
 function apply(state, event) {
   if (event.kind === "receipt_conflict")
-    return problem(state, event, "receipt_conflict");
+    return freeze(state, event, "receipt_conflict");
+  if (event.kind.startsWith("order_") || event.kind === "detail_snapshot")
+    return order(state, event);
+  if (event.kind === "refund_status") return adjustment(state, event);
+  if (event.kind.startsWith("sync_") || event.kind === "table_status")
+    return progress(state, event);
+  if (
+    [
+      "manager_confirmed_binding",
+      "manager_confirmed_unbinding",
+      "manager_confirmed_delivery",
+      "manager_confirmed_split",
+      "kitchen_done",
+    ].includes(event.kind)
+  )
+    return relation(state, event);
   return service(state, event);
 }
 
@@ -82,6 +99,7 @@ function view(state, scope, now) {
     for (const fact of Object.values(cycle.facts))
       fact.fresh = state.clockTrusted && now < fact.validUntil;
   }
+  describe(state, now);
   return state;
 }
 
