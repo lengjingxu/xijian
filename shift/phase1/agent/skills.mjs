@@ -13,7 +13,7 @@ const active = (value, storeKey) =>
   value.authorized !== false;
 
 function lineFacts(bill, now) {
-  const verified = bill.verifiedAt ?? bill.receivedAt;
+  const verified = bill.updatedAt ?? bill.verifiedAt ?? bill.receivedAt;
   const until = present(verified, now)
     ? Math.min(verified + 5 * minute, bill.validUntil ?? Infinity)
     : 0;
@@ -23,6 +23,9 @@ function lineFacts(bill, now) {
     const remaining = count - Number(line.retiredQty ?? 0) - delivered;
     if (
       !id(line.lineId) ||
+      line.active === false ||
+      line.superseded ||
+      line.retiredQty < 0 ||
       line.retired ||
       line.status === "draft" ||
       line.status === 1 ||
@@ -45,7 +48,10 @@ function lineFacts(bill, now) {
         marked: line.marked === true,
         held: !called && (line.held || line.serving === 2 || line.serving === "later"),
         chasedAt: line.chasedAt,
-        until: line.stale || bill.stale || bill.coverage === "header" ? 0 : until,
+        until:
+          line.stale || bill.stale || bill.coverage === "header"
+            ? 0
+            : Math.min(until, line.validUntil ?? until),
         evidence: refs(bill.eventId, line.eventId, line.evidence),
       },
     ];
@@ -69,6 +75,9 @@ export function project(snapshot, now) {
       !active(current, snapshot.storeKey) ||
       (current.cycle && current.cycle !== cycle) ||
       current.conflict ||
+      current.frozen ||
+      current.state === "ended" ||
+      (current.bindingRev != null && current.bindingRev !== bindingRev) ||
       current.binding === "recheck" ||
       table.conflict ||
       table.binding === "recheck" ||
@@ -83,26 +92,38 @@ export function project(snapshot, now) {
       if (
         !active(bill, snapshot.storeKey) ||
         (bill.cycle && bill.cycle !== cycle) ||
-        bill.binding === "recheck" ||
-        bill.conflict
+        (bill.binding != null && bill.binding !== "confirmed") ||
+        bill.conflict ||
+        bill.frozen ||
+        bill.updatedAt > now
       )
         continue;
       bills.push({ ...bill, bill: key });
     }
     if (bills.length !== linked.length) continue;
-    const lines = bills.flatMap((bill) => lineFacts(bill, now));
+    const lines = bills.flatMap((bill) =>
+      lineFacts(
+        Array.isArray(current.lines)
+          ? { ...bill, lines: current.lines.filter((line) => line.bill === bill.bill) }
+          : bill,
+        now,
+      ),
+    );
+    const noOrder = (current.noOrder === true || current.orderKnown === false) && !bills.length;
     const paymentConflict =
       current.paymentConflict === true ||
+      (current.paymentReview === true && current.state !== "departed") ||
       bills.some((bill) => bill.status === "checkout_reversed" || bill.paymentConflict);
     const paid =
       !paymentConflict &&
-      (current.paid === true ||
+      (current.paymentVerified === true ||
+        current.paid === true ||
         present(current.paidAt, now) ||
         current.payment === "verified" ||
         (bills.length > 0 && bills.every((bill) => bill.status === "checked_out")) ||
-        (current.noOrder === true && !bills.length));
+        noOrder);
     const leftAt = current.leftAt ?? current.departedAt;
-    const awayAt = current.awayAt;
+    const awayAt = leftAt == null ? current.awayAt : null;
     const seatedAt = current.seatedAt;
     if (
       [leftAt, awayAt, seatedAt, current.returnedAt].some(
@@ -121,9 +142,10 @@ export function project(snapshot, now) {
       greeted: current.greeted === true || present(current.greetedAt, now),
       ordered:
         current.ordered === true ||
+        current.orderKnown === true ||
         lines.length > 0 ||
         bills.some((bill) => ["ordered", "checked_out", "checkout_reversed"].includes(bill.status)),
-      noOrder: current.noOrder === true && !bills.length,
+      noOrder,
       paid,
       paymentConflict,
       cleaned: current.cleaned === true || present(current.cleanedAt, now),

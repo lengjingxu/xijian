@@ -4,7 +4,10 @@ export const hash = (value) =>
   createHash("sha256")
     .update(JSON.stringify(value ?? null))
     .digest("hex");
-export const id = (value) => typeof value === "string" && /^[a-zA-Z0-9_.:-]{1,96}$/.test(value);
+export const id = (value) =>
+  typeof value === "string" &&
+  /^[a-zA-Z0-9_.:-]{1,96}$/.test(value) &&
+  !Object.hasOwn(Object.prototype, value);
 export const time = (value) => Number.isSafeInteger(value) && value >= 0;
 const gray = (value) => Number.isInteger(value) && value >= 0 && value <= 255;
 const difference = (before, after) =>
