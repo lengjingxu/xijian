@@ -3,6 +3,8 @@ import { at, normalizeMessages } from "./events.mjs";
 import { lunch, changes } from "./lunch.mjs";
 import { camera, digest } from "./frames.mjs";
 
+import { faultPlan } from "./faults.mjs";
+export { faultScenarios } from "./faults.mjs";
 function script(scenario) {
   if (scenario === "messages17") {
     const events = normalizeMessages();
@@ -24,7 +26,7 @@ function script(scenario) {
       tables: 3,
       changes,
     };
-  throw new RangeError("Unknown offline scenario");
+  return faultPlan(scenario);
 }
 
 function priority({ kind }) {
@@ -115,7 +117,7 @@ export function createReplay({
       );
       const batch = { now, events, frames };
       input.update(JSON.stringify(batch));
-      models?.begin(batch);
+      models?.begin(batch, plan.model);
       const result = await step(structuredClone(batch));
       const encoded = JSON.stringify(result ?? null, canonical);
       output.update(JSON.stringify([now, encoded]));
