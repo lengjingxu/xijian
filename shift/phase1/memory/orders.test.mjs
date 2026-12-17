@@ -261,3 +261,36 @@ test("line freshness uses original sample and payment axis cannot renew it", (co
   assert.equal(at(dinner + 299999).bills.B.lines[0].stale, false);
   assert.equal(at(dinner + 300000).bills.B.lines[0].stale, true);
 });
+test("P1 partial contradiction freezes, omitted rows need consistent detail to recover", (context) => {
+  const { send, snap } = setup(context);
+  send(order);
+  send({ ...next, coverage: "partial", lines: [line] });
+  assert.equal(send({ ...next, kind: "detail_snapshot" }), "conflict");
+  assert.equal(
+    send({ ...next, kind: "detail_snapshot", reconciled: true }),
+    "accepted",
+  );
+  assert.equal(send({ ...next, sourceVersion: 3, lines: [line] }), "pending");
+  assert.equal(
+    send({ ...order, kind: "detail_snapshot", sourceVersion: 3 }),
+    "accepted",
+  );
+  assert.equal(snap().bills.B.frozen, null);
+});
+
+test("P2 retirement cannot silently exceed allocated quantities or create lineage cycles", (context) => {
+  const { send, snap } = setup(context);
+  send(seat);
+  send({ ...seat, cycle: "C2", tableKey: "T2" });
+  send(order);
+  send({ ...bind, lineId: "L1", qty: 0.5 });
+  send({ ...bind, cycle: "C2", tableKey: "T2", lineId: "L1", qty: 0.5 });
+  assert.equal(
+    send({ ...next, lines: [{ ...line, retiredQty: 0.2 }, second] }),
+    "conflict",
+  );
+  assert.equal(snap().cycles.C1.frozen, true);
+  assert.equal(snap().cycles.C2.frozen, true);
+  send({ ...order, bill: "X", children: ["Y"] });
+  assert.equal(send({ ...order, bill: "Y", children: ["X"] }), "conflict");
+});

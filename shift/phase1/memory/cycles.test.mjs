@@ -114,3 +114,66 @@ test("business day, isolation and allowlist, no derived occurrence from arrival"
   assert.doesNotMatch(JSON.stringify(memory.history()), /hidden|private/);
   memory.close();
 });
+test("capture expiry never renews on answer, presence contradiction needs a new independent fact", () => {
+  let now = 3000;
+  const memory = createMemory({ clock: () => now });
+  memory.ingest(seat);
+  memory.ingest({
+    kind: "manager_confirmed_departure",
+    eventId: "d",
+    cycle: "C",
+    occurredAt: 1400,
+  });
+  const observation = {
+    kind: "visual_observation",
+    cycle: "C",
+    occupancy: "O",
+    tableKey: "T",
+    bindingRev: 1,
+    device: "D",
+    boot: "b1",
+    frameSeq: 1,
+    capturedAt: 2000,
+    regionRev: 1,
+    cropDigest: "digest",
+    eventId: "v",
+    visible: true,
+    seated: true,
+  };
+  assert.equal(memory.ingest(observation).status, "accepted");
+  assert.equal(
+    memory.ingest({ ...observation, eventId: "old", capturedAt: 1500 }).status,
+    "stale",
+  );
+  now = 46999;
+  assert.equal(memory.snapshot().tables.T.observation.seated, true);
+  now++;
+  const state = memory.snapshot();
+  assert.equal(state.tables.T.observation, undefined);
+  assert.equal(state.cycles.C.state, "departed");
+  assert.equal(state.cycles.C.frozen, true);
+  memory.ingest({
+    kind: "manager_confirmed_return",
+    cycle: "C",
+    eventId: "r",
+    occurredAt: now,
+  });
+  assert.equal(memory.snapshot().cycles.C.frozen, false);
+  memory.close();
+});
+
+test("ingest never reads hidden answers and rejects POS assertions of service", () => {
+  const memory = createMemory({ clock: () => 1000 });
+  const event = {
+    ...seat,
+    get expect() {
+      throw Error("forbidden");
+    },
+  };
+  assert.equal(memory.ingest(event).status, "accepted");
+  assert.equal(
+    memory.ingest({ ...seat, eventId: "other", source: "sim.pos" }).status,
+    "rejected",
+  );
+  memory.close();
+});

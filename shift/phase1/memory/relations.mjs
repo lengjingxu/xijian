@@ -212,6 +212,8 @@ export function relation(state, event) {
   if (!bill) return problem(state, event, "unknown_bill", "pending");
   const line = lineOf(bill, event.lineId);
   if (event.kind === "kitchen_done") {
+    if (event.sourceVersion != null && event.sourceVersion < bill.sourceVersion)
+      return "stale";
     if (!line || line.stale)
       return problem(state, event, "unknown_line", "pending");
     line.kitchen = "reported_done";
@@ -281,6 +283,7 @@ export function describe(state, now) {
     const reversed = orders.some((order) => order.paymentReview);
     const confirmed =
       orders.length > 0 && orders.every((order) => order.settlement === "paid");
+    cycle.paymentConflict = reversed && !!cycle.facts.payment;
     cycle.paymentVerified =
       !cycle.frozen && !reversed && (confirmed || cycle.paymentVerified);
     if (
@@ -307,11 +310,18 @@ export function describe(state, now) {
         if (qty > line.activeQty || served > qty) cycle.frozen = true;
         cycle.lines.push({
           ...line,
+          servedAt:
+            state.deliveries.findLast(
+              (item) =>
+                item.cycle === cycle.cycle &&
+                item.bill === bill.bill &&
+                item.lineId === line.lineId,
+            )?.at ?? null,
           count: link.qty ?? line.count,
           retiredQty: link.qty == null ? line.retiredQty : 0,
           activeQty: qty,
           confirmedServed: served,
-          remaining: qty === null ? null : round(qty - served),
+          remaining: qty === null || served > qty ? null : round(qty - served),
           stale: line.stale || cycle.frozen,
         });
       }

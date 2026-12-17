@@ -1,6 +1,6 @@
 import { digest } from "./ledger.mjs";
 import { problem, touch } from "./cycles.mjs";
-import { round } from "./events.mjs";
+import { businessDay, round } from "./events.mjs";
 
 export function links(state, bill) {
   return state.bindings.filter(
@@ -85,6 +85,49 @@ const settlement = {
   ordered: "unknown",
   created: "unknown",
 };
+function inconsistentLines(partial, full) {
+  return partial?.some((item) => {
+    const other = full?.find((row) => row.lineId === item.lineId);
+    return (
+      !other ||
+      Object.entries(item).some(
+        ([name, value]) => other[name] != null && value !== other[name],
+      )
+    );
+  });
+}
+function invalidQuantity(state, bill, line) {
+  const allocated = links(state, bill.bill).filter(
+    (link) => link.lineId === line.lineId && link.qty != null,
+  );
+  const outgoing = state.lineage.filter(
+    (edge) => edge.fromBill === bill.bill && edge.fromLine === line.lineId,
+  );
+  const incoming = state.lineage.find(
+    (edge) => edge.bill === bill.bill && edge.lineId === line.lineId,
+  );
+  return (
+    line.confirmedServed > line.activeQty ||
+    round(allocated.reduce((sum, link) => sum + link.qty, 0)) >
+      line.activeQty ||
+    (outgoing.length &&
+      round(outgoing.reduce((sum, edge) => sum + edge.qty, 0)) !==
+        line.activeQty) ||
+    (incoming && incoming.qty !== line.activeQty)
+  );
+}
+function circular(state, key, children) {
+  const seen = new Set();
+  const pending = [...children];
+  while (pending.length) {
+    const child = pending.pop();
+    if (child === key) return true;
+    if (seen.has(child)) continue;
+    seen.add(child);
+    pending.push(...(state.bills[child]?.children ?? []));
+  }
+  return false;
+}
 export function order(state, event) {
   if (event.type && !["dine_in", "100"].includes(event.type)) return "ignored";
   const { bill: key, sourceVersion: version, kind } = event;
@@ -92,7 +135,10 @@ export function order(state, event) {
     bill: key,
     source: event.source,
     sourceScope: event.sourceScope,
-    businessDay: event.businessDay,
+    businessDay:
+      event.orderedAt == null
+        ? event.businessDay
+        : businessDay(event.orderedAt),
     lines: [],
     sourceVersion: 0,
     evidence: [],
@@ -110,6 +156,8 @@ export function order(state, event) {
     return freeze(state, event, "day_mismatch");
   if (event.localId && bill.localId && bill.localId !== event.localId)
     return freeze(state, event, "id_mismatch");
+  if (event.children && circular(state, key, event.children))
+    return freeze(state, event, "lineage_cycle");
   const axis =
     kind === "order_status"
       ? "status"
@@ -140,7 +188,12 @@ export function order(state, event) {
         !["header", "partial", "missing_lines"].includes(bill.frozen)));
   if (same && !repair) {
     if (
-      bill.fingerprints[axis] ||
+      (bill.fingerprints[axis] &&
+        !(detail && bill.frozen === "missing_lines")) ||
+      (axis === "full" && inconsistentLines(bill.partialLines, event.lines)) ||
+      (axis === "partial" &&
+        bill.fingerprints.full &&
+        inconsistentLines(event.lines, bill.lines)) ||
       Object.entries(fields).some(
         ([name, value]) =>
           value != null &&
@@ -149,7 +202,8 @@ export function order(state, event) {
       )
     )
       return freeze(state, event, "version_conflict");
-    if (bill.fingerprints.full && axis === "header") return "duplicate";
+    if (bill.fingerprints.full && ["header", "partial"].includes(axis))
+      return "duplicate";
   }
   if (
     (version > bill.sourceVersion + 1 ||
@@ -166,6 +220,7 @@ export function order(state, event) {
   if (!same || repair) {
     bill.fingerprints = {};
     bill.header = {};
+    delete bill.partialLines;
   }
   for (const [name, value] of Object.entries(fields))
     if (value != null) {
@@ -184,6 +239,7 @@ export function order(state, event) {
   }
   if (axis !== "status") {
     bill.coverage = axis;
+    if (axis === "partial") bill.partialLines = event.lines;
     if (axis !== "full" || !event.lines) {
       for (const line of bill.lines) line.stale = true;
       return freeze(
@@ -198,9 +254,11 @@ export function order(state, event) {
       );
     }
     bill.lines = freshLines(bill, event);
-    if (bill.lines.some((line) => line.stale))
+    if (bill.lines.some((line) => line.stale)) {
+      bill.partialLines = event.lines;
       return freeze(state, event, "missing_lines", "pending");
-    if (bill.lines.some((line) => line.confirmedServed > line.activeQty))
+    }
+    if (bill.lines.some((line) => invalidQuantity(state, bill, line)))
       return freeze(state, event, "quantity_conflict");
     reconcile(state, bill, event);
   }

@@ -56,7 +56,7 @@ export function locationMatches(state, cycle, event) {
   return (
     cycle &&
     cycle.state !== "ended" &&
-    (!event.bindingRev || cycle.bindingRev === event.bindingRev) &&
+    (event.bindingRev == null || cycle.bindingRev === event.bindingRev) &&
     cycle.occupancies.some((key) => {
       const segment = state.occupancies[key];
       return (
@@ -154,6 +154,52 @@ export function service(state, event) {
   }
   if (!locationMatches(state, cycle, event))
     return problem(state, event, "wrong_occupancy", "stale");
+  if (kind === "visual_observation") {
+    const { capturedAt, device, boot, regionRev, frameSeq, cropDigest } = event;
+    const segment = state.occupancies[event.occupancy];
+    if (
+      !segment ||
+      !device ||
+      !boot ||
+      !frameSeq ||
+      !regionRev ||
+      !cropDigest ||
+      event.bindingRev !== cycle.bindingRev ||
+      capturedAt == null ||
+      capturedAt < segment.from ||
+      capturedAt > event.receivedAt ||
+      capturedAt + 45000 <= event.receivedAt ||
+      capturedAt < cycle.presenceAt ||
+      tableKey !== segment.tableKey
+    )
+      return problem(state, event, "invalid_observation", "stale");
+    const prior = segment.observation;
+    if (
+      prior &&
+      (prior.capturedAt >= capturedAt ||
+        prior.regionRev > regionRev ||
+        (prior.boot === boot && prior.frameSeq >= frameSeq))
+    )
+      return "stale";
+    if (event.visible && event.seated && cycle.state === "departed")
+      cycle.presenceConflict = true;
+    segment.observation = {
+      capturedAt,
+      device,
+      boot,
+      frameSeq,
+      cropDigest,
+      regionRev,
+      eventId,
+      validUntil: capturedAt + 45000,
+      bindingRev: event.bindingRev,
+      visible: event.visible === true,
+      seated: event.visible ? (event.seated ?? null) : null,
+      residue: event.visible ? (event.residue ?? null) : null,
+    };
+    touch(cycle, event);
+    return "accepted";
+  }
   if (kind === "manager_confirmed_unlink") {
     if (!tableKey || cycle.occupancies.length < 2)
       return problem(state, event, "invalid_unlink");
@@ -190,6 +236,7 @@ export function service(state, event) {
       cycle.presenceEvent
     )
       return problem(state, event, "presence_conflict");
+    cycle.presenceConflict = false;
     cycle.presenceAt = at;
     cycle.presenceEvent = eventId;
     cycle.state = states[action];

@@ -130,7 +130,10 @@ export function normalize(input, scope, clock) {
   const kind = id(input.kind).replaceAll(".", "_");
   check(kinds.has(kind), "unknown_kind");
   const eventId = id(input.eventId);
-  const data = { ...input.payload, ...input };
+  const data =
+    input.payload == null
+      ? input
+      : Object.create(input.payload, Object.getOwnPropertyDescriptors(input));
   const receivedAt = instant(input.receivedAt ?? clock());
   const occurredAt =
     input.occurredAt == null ? null : instant(input.occurredAt);
@@ -142,6 +145,16 @@ export function normalize(input, scope, clock) {
         : "sim.pos"),
   );
   check(/^sim(?:[._-]|$)/.test(source), "offline_only");
+  if (kind.startsWith("manager_") || kind.startsWith("host_"))
+    check(
+      !["sim.pos", "sim.meituan", "sim.vision", "sim.kitchen"].includes(source),
+      "invalid_authority",
+    );
+  if (data.coverage != null)
+    check(
+      ["full", "partial", "header"].includes(data.coverage),
+      "invalid_coverage",
+    );
   const fact = {
     kind,
     source,

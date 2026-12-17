@@ -86,17 +86,31 @@ function view(state, scope, now) {
   Object.assign(state, scope, { now, businessDay: businessDay(now) });
   for (const cycle of Object.values(state.cycles)) {
     cycle.occupancy = state.tables[cycle.tableKey]?.occupancy ?? null;
-    for (const key of cycle.occupancies)
-      state.tables[state.occupancies[key].tableKey].bindingRev =
-        cycle.bindingRev;
+    for (const key of cycle.occupancies) {
+      const segment = state.occupancies[key];
+      const table = state.tables[segment.tableKey];
+      table.bindingRev = cycle.bindingRev;
+      const observation = segment.observation;
+      if (
+        observation &&
+        state.clockTrusted &&
+        observation.validUntil > now &&
+        observation.bindingRev === cycle.bindingRev &&
+        observation.capturedAt >= cycle.presenceAt
+      ) {
+        table.observation = observation;
+      }
+    }
     cycle.orderKnown = cycle.facts.no_order ? false : null;
     cycle.bills = [];
     cycle.lines = [];
     cycle.paymentVerified = !!cycle.facts.payment;
     cycle.paymentReview = false;
-    cycle.conflict = state.issues.some(
-      (issue) => issue.cycle === cycle.cycle && issue.status === "conflict",
-    );
+    cycle.conflict =
+      !!cycle.presenceConflict ||
+      state.issues.some(
+        (issue) => issue.cycle === cycle.cycle && issue.status === "conflict",
+      );
     for (const fact of Object.values(cycle.facts))
       fact.fresh = state.clockTrusted && now < fact.validUntil;
   }
