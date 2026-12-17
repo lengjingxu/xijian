@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { connect } from "./ipc.mjs";
 
 const location = (name) => fileURLToPath(new URL(name, import.meta.url));
-export function isolate(entry, files, methods = {}, writable = false) {
+export function isolate(entry, files, methods = {}, writable = false, record) {
   if (parseInt(process.versions.node) < 26)
     throw Error("一期离线隔离要求 Node.js 26+，不允许降级启动");
   const folder = mkdtempSync(join(tmpdir(), "xijian-offline-"));
@@ -28,7 +28,7 @@ export function isolate(entry, files, methods = {}, writable = false) {
     rmSync(folder, { recursive: true, force: true }),
   );
   return {
-    call: connect(child, methods),
+    call: connect(child, methods, record),
     async close() {
       if (child.connected) child.disconnect();
       await closed;

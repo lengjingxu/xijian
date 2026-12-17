@@ -1,4 +1,12 @@
-# 席间 · 桌况与订单联合研判验收版
+# 席间 · 店长助手
+
+## 一期离线午市
+
+使用 Node.js 26.12+。在 `shift` 运行 `npm run manager`，打开终端中仅本机有效的一次性链接，点「下一条建议」查看接待、送达、离席、私下核款与桌面复查。只记已阅，店长自行判断。模拟无需设备、账号、密钥、网络或模型费用。使用 Ctrl+C 结束。详见[运行、隔离和验收说明](shift/phase1/README.md)。
+
+以下为原验收入口。它与一期完全分开，保留旧云接口和旧操作，仅用于历史复验。
+
+## 桌况与订单联合研判验收版
 
 本地验收候选版，未替换 v1.0.0。解压后在 Apple 芯片 Mac（macOS 13.5+）双击「启动席间.command」，浏览器打开 http://127.0.0.1:5181/ 。端口与旧版隔离。保留终端，停止时按 Ctrl+C。未做 Apple 公证。源码不带二进制，验收包包含 Node 24.13.0 和裁图用 FFmpeg 7.1.3。
 
@@ -25,4 +33,4 @@
 
 端侧 Host 用 store.context 定时器调 camera.fresh，向适配器请求桌号、桌次、选区、版本、上一帧时刻。适配器须提供新帧序号、拍摄时间、裁剪 JPEG 和摘要。当前仅接纳前厅生成样本对应的精确裁剪及哈希，实际摄像头仅本地扫码和定位。screen.inspect 读当前建议，screen.confirm 核对版本、桌次和权限，接受接待、催菜、回座、人工核对、复拍请求等，禁止直接关单。端侧单路串行、每桌至少间隔五秒取帧、全局三秒限频、相同摘要未到期不重复调用；超时、重复、乱序、业务更新前的迟到判断不得覆盖新状态。SQLite 只保留复查游标和结构化记录，断线退避最长五分钟，重启后要求新采集。没有设备适配器时不会伪造重连画面。
 
-依据 https://openbmb.cn/docs/hardware/pineacam/introduction 和 https://openbmb.cn/docs/community/minicpm-spark-program-hardware 。这是在 Mac 上测试的工具契约，尚未验证官方 SDK 签名、固件、屏幕、板端 Node/SQLite/FFmpeg 可用性、持续功耗或实际时延。板端宜使用原生采集与裁剪，内存不足时以兼容的轻量宿主替换 Mac 参考实现。未完成真实门店同桌全流程试点。
+旧版参考 https://openbmb.cn/docs/hardware/pineacam/introduction 和 https://openbmb.cn/docs/community/minicpm-spark-program-hardware 。这是在 Mac 上测试的工具契约，尚未验证官方 SDK 签名、固件、屏幕、板端 Node/SQLite/FFmpeg 可用性、持续功耗或实际时延。板端宜使用原生采集与裁剪，内存不足时以兼容的轻量宿主替换 Mac 参考实现。未完成真实门店同桌全流程试点。

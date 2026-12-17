@@ -6,7 +6,11 @@
   "scripts": {
     "test": "node --test test.mjs station.test.mjs",
     "start": "node server.mjs",
-    "build": "node build.mjs"
+    "build": "node build.mjs && node --check phase1/manager/manager.js && node --check phase1/host/main.mjs",
+    "manager": "node phase1/host/main.mjs",
+    "test:phase1": "node --test phase1/*/*.test.mjs",
+    "accept:phase1": "node phase1/host/acceptance.mjs",
+    "qa:manager": "node phase1/host/browser-qa.mjs"
   },
   "keywords": [],
   "author": "",

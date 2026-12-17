@@ -19,12 +19,14 @@ export async function startRun({
   seed = 17,
   onStep,
   interactive = false,
+  alterHidden = false,
 } = {}) {
   const runId = randomUUID();
   const storeKey = scenario === "messages17" ? "sim-store" : "lunch";
   const models = await createModels({ decisions });
   const evidence = new Map();
   const calls = [];
+  const outbound = [];
   async function submit({ stage, tableKey, reason, input }) {
     calls.push({ stage, tableKey, reason });
     if (stage === "V")
@@ -57,6 +59,7 @@ export async function startRun({
     ["boundary.mjs", "resources.mjs", "../memory", "../agent"],
     { submit },
     true,
+    (name) => outbound.push(name),
   );
   async function close() {
     await Promise.all([worker.close(), models.close()]);
@@ -69,7 +72,11 @@ export async function startRun({
       seed,
       models,
       async step(input) {
-        const batch = visible(input);
+        const batch = visible(
+          alterHidden
+            ? { ...input, expect: [false], truth: { served: true } }
+            : input,
+        );
         if (interactive)
           batch.events = batch.events.filter(
             (event) => event.kind !== "manager_ack",
@@ -97,7 +104,11 @@ export async function startRun({
       close,
       permissions,
       inspect: () => last,
-      audit: () => ({ calls: structuredClone(calls), permissions }),
+      audit: () => ({
+        calls: structuredClone(calls),
+        permissions,
+        outbound: [...outbound],
+      }),
       async ack(input) {
         const result = await worker.call("ack", input);
         if (result.agent) last = { ...last, agent: result.agent };

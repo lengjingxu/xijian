@@ -1,4 +1,4 @@
-export function connect(channel, methods) {
+export function connect(channel, methods, record) {
   let sequence = 0;
   const pending = new Map();
   function stop() {
@@ -18,6 +18,7 @@ export function connect(channel, methods) {
       return;
     }
     try {
+      record?.(method);
       if (!Object.hasOwn(methods, method)) throw Error("不支持的离线操作");
       const answer = await methods[method](value);
       if (channel.connected) channel.send({ id, value: answer });

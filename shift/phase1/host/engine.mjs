@@ -5,6 +5,11 @@ import { guard, regions } from "./boundary.mjs";
 import { connect } from "./ipc.mjs";
 import { DatabaseSync } from "node:sqlite";
 
+import { channel } from "node:diagnostics_channel";
+const traffic = { sockets: 0, http: 0 };
+channel("net.client.socket").subscribe(() => traffic.sockets++);
+for (const name of ["http.client.request.start", "undici:request:create"])
+  channel(name).subscribe(() => traffic.http++);
 const permissions = guard();
 const resources = createResources();
 let releaseO5,
@@ -24,7 +29,8 @@ let trusted = true,
   phone = true;
 const clock = () => now;
 const path = "offline.sqlite";
-const send = connect(process, { open, step, ack, close });
+const ports = { open, step, ack, close };
+const send = connect(process, ports);
 function save(checkpoint) {
   if (!memory.saveAgent({ checkpoint, seq }, seq))
     throw Error("检查点版本失效");
@@ -151,7 +157,7 @@ function control(event) {
       open(scope);
       break;
     case "sim.denied_probe":
-      return "denied";
+      return Object.hasOwn(ports, event.operation) ? "exposed" : "denied";
     case "sim.preview":
     case "sim.disconnect_model":
       break;
@@ -219,6 +225,7 @@ async function step({ batch, replies }) {
     agent: agent.inspect(),
     statuses,
     acknowledgements,
+    traffic,
     checkpointSeq: memory.loadAgent()?.seq,
     display: screen && phone,
   };
