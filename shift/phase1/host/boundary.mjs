@@ -88,7 +88,10 @@ export function regions(frames) {
       tableKey,
       cells: grid,
       sample: observationId,
-      privacySafe: quality === "ok",
+      privacySafe: ["ok", "occluded", "overlap", "out_of_bounds"].includes(
+        quality,
+      ),
+      outOfBounds: quality === "out_of_bounds",
       occluded: quality === "occluded",
       overlap: quality === "overlap",
       ...(!valid ? { cropDigest: "invalid" } : {}),

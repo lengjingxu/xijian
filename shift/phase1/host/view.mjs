@@ -17,18 +17,16 @@ export function managerView({ now, snapshot, agent }, runId) {
       desk?.cycle === item.cycle &&
       desk?.occupancy === item.occupancy &&
       desk?.bindingRev === item.bindingRev &&
-      !cycles[item.cycle]?.endedAt
+      cycles[item.cycle] &&
+      cycles[item.cycle].endedAt == null
     );
   };
-  const items =
-    agent.authorized === false || snapshot.clockTrusted === false
-      ? []
-      : agent.advice.filter(
-          (item) =>
-            item.audience === "manager_only" &&
-            item.expiresAt > now &&
-            active(item),
-        );
+  if (agent.authorized === false || snapshot.clockTrusted === false)
+    throw Error("访问暂停");
+  const items = agent.advice.filter(
+    (item) =>
+      item.audience === "manager_only" && item.expiresAt > now && active(item),
+  );
   const advice = items.map((item) => ({
     ...pick(
       item,
