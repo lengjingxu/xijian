@@ -1,0 +1,19 @@
+[
+  {"receivedAt":"2026-12-16T23:38:00+08:00","eventId":"s01","kind":"host_confirmed_seating","cycle":"C1","tableKey":"T1"},
+  {"receivedAt":"2026-12-16T23:42:00+08:00","eventId":"s02","kind":"order_snapshot","bill":"sim-A","tableKey":"T1","sourceVersion":1,"status":"ordered","lines":[{"lineId":"L1","sku":"sku-1","count":1,"kitchen":"unknown","marked":false,"servedAt":null},{"lineId":"L2","sku":"sku-1","count":1,"kitchen":"unknown","marked":false,"servedAt":null}]},
+  {"receivedAt":"2026-12-16T23:42:05+08:00","eventId":"s03","kind":"manager_confirmed_binding","cycle":"C1","tableKey":"T1","bill":"sim-A"},
+  {"receivedAt":"2026-12-16T23:42:07+08:00","eventId":"s02","kind":"order_snapshot","bill":"sim-A","tableKey":"T1","sourceVersion":1,"status":"ordered","lines":[{"lineId":"L1","sku":"sku-1","count":1,"kitchen":"unknown","marked":false,"servedAt":null},{"lineId":"L2","sku":"sku-1","count":1,"kitchen":"unknown","marked":false,"servedAt":null}]},
+  {"receivedAt":"2026-12-16T23:57:00+08:00","eventId":"s04","kind":"order_snapshot","bill":"sim-A","tableKey":"T1","sourceVersion":2,"status":"ordered","lines":[{"lineId":"L1","sku":"sku-1","count":1,"kitchen":"reported_done","marked":true,"servedAt":null},{"lineId":"L2","sku":"sku-1","count":1,"kitchen":"unknown","marked":false,"servedAt":null}]},
+  {"receivedAt":"2026-12-16T23:58:00+08:00","eventId":"s05","kind":"manager_confirmed_delivery","cycle":"C1","bill":"sim-A","lineId":"L1","sourceVersion":2},
+  {"receivedAt":"2026-12-17T00:02:00+08:00","eventId":"s06","kind":"order_snapshot","bill":"sim-A","tableKey":"T2","sourceVersion":3,"status":"ordered","lines":[{"lineId":"L1","sku":"sku-1","count":1,"kitchen":"reported_done","marked":true,"servedAt":null},{"lineId":"L2","sku":"sku-1","count":1,"kitchen":"unknown","marked":false,"servedAt":null}]},
+  {"receivedAt":"2026-12-17T00:02:40+08:00","eventId":"s07","kind":"manager_confirmed_move","cycle":"C1","from":"T1","to":"T2","bill":"sim-A"},
+  {"receivedAt":"2026-12-17T00:04:00+08:00","eventId":"s08","kind":"host_confirmed_seating","cycle":"C2","tableKey":"T1"},
+  {"receivedAt":"2026-12-17T00:05:00+08:00","eventId":"s09","kind":"order_snapshot","bill":"sim-A","tableKey":"T1","sourceVersion":2,"status":"ordered","lines":[{"lineId":"L1","sku":"sku-1","count":1,"kitchen":"reported_done","marked":true,"servedAt":null},{"lineId":"L2","sku":"sku-1","count":1,"kitchen":"unknown","marked":false,"servedAt":null}]},
+  {"receivedAt":"2026-12-17T00:09:00+08:00","eventId":"s10","kind":"order_header_only","bill":"sim-A","tableKey":"T2","sourceVersion":4,"large":true},
+  {"receivedAt":"2026-12-17T00:09:05+08:00","eventId":"s11","kind":"detail_snapshot","bill":"sim-A","tableKey":"T2","sourceVersion":4,"status":"ordered","lines":[{"lineId":"L1","sku":"sku-1","count":1,"kitchen":"reported_done","marked":true,"servedAt":null},{"lineId":"L2","sku":"sku-1","count":1,"kitchen":"unknown","marked":false,"servedAt":null,"retired":true}]},
+  {"receivedAt":"2026-12-17T00:10:00+08:00","eventId":"s12","kind":"order_status","bill":"sim-A","sourceVersion":5,"status":"checked_out"},
+  {"receivedAt":"2026-12-17T00:10:20+08:00","eventId":"s13","kind":"order_status","bill":"sim-A","sourceVersion":6,"status":"checkout_reversed"},
+  {"receivedAt":"2026-12-17T00:12:00+08:00","eventId":"s14","kind":"order_status","bill":"sim-A","sourceVersion":7,"status":"checked_out"},
+  {"receivedAt":"2026-12-17T00:18:00+08:00","eventId":"s15","kind":"manager_ended_cycle","cycle":"C1","tableKey":"T2"},
+  {"receivedAt":"2026-12-17T04:12:00+08:00","eventId":"s16","kind":"refund_status","bill":"sim-A","refundKey":"refund-1","originalBusinessDay":"2026-12-16","refundBusinessDay":"2026-12-17","status":"confirmed"}
+]
