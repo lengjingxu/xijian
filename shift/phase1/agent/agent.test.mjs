@@ -3,6 +3,55 @@ import assert from "node:assert/strict";
 import { createAgent } from "./index.mjs";
 
 const decide = ({ action, evidence, after }) => ({ action, evidence, after });
+
+test("P3 stale or replayed snapshots cannot revive a resolved issue across restart", async () => {
+  const model = fixture();
+  const bill = model.bill();
+  model.snapshot.lastSeq = 1;
+  const first = structuredClone(model.snapshot);
+  const view = await model.tick(0);
+  assert.equal(view.advice.length, 1);
+  model.snapshot.lastSeq = 2;
+  bill.lines[0].confirmedServed = 1;
+  await model.tick(1000);
+  model.restart();
+  const stale = await model.tick(4000, { snapshot: first });
+  assert.equal(stale.authorized, false);
+  assert.equal(stale.counters.D, 1);
+  const current = await model.tick(5000);
+  assert.equal(current.advice.length, 0);
+  assert.equal(current.counters.D, 1);
+});
+
+test("P3 simultaneous revocation and clock loss win before recovery", async () => {
+  const model = fixture();
+  model.bill();
+  const view = await model.tick(0);
+  await model.tick(1000, { authorized: false, clockTrusted: false });
+  model.restart();
+  assert.equal((await model.tick(4000)).authorized, false);
+  const restored = await model.tick(5000, { authorized: true, authRev: 2 });
+  assert.equal(restored.advice.length, 0);
+  assert.equal(restored.counters.D, 1);
+  assert.equal(model.agent.ack(click(view.advice[0])).status, "expired");
+});
+
+test("A4 M1 projection uses allocated lines only and ignores stale header evidence", async () => {
+  const model = fixture();
+  const bill = model.bill({ verifiedAt: null, updatedAt: 0 });
+  model.current.lines = [
+    { ...bill.lines[0], bill: "B", marked: false, validUntil: 300000, confirmedServed: 1 },
+  ];
+  const view = await model.tick(0);
+  assert.equal(view.counters.D, 0);
+  model.current.lines = [{ ...bill.lines[0], bill: "B", validUntil: 300000, stale: true }];
+  assert.equal((await model.tick(1000)).reviews[0].state, "pending");
+  model.current.lines[0].stale = false;
+  const fresh = await model.tick(2000);
+  assert.equal(fresh.advice[0].action, "chase");
+  model.current.lines[0].stale = true;
+  assert.equal((await model.tick(3000)).advice.length, 0);
+});
 const facts = { visible: true, seated: true, remains: false };
 function fixture(options = {}) {
   let now = 0;

@@ -46,6 +46,7 @@ export function createAgent({
         storeKey,
         runId,
         now: 0,
+        lastSeq: 0,
         authorized: true,
         authUntil: forever,
         authRev: 1,
@@ -441,31 +442,34 @@ export function createAgent({
         errors: [{ reason: "scope" }],
       };
     }
-    if (!time(now) || clockTrusted === false || now < state.now || now !== clock()) {
+    const badClock = !time(now) || clockTrusted === false || now < state.now || now !== clock();
+    const stale =
+      (authRev != null && (!time(authRev) || authRev < state.authRev)) ||
+      (view.lastSeq != null && (!time(view.lastSeq) || view.lastSeq < state.lastSeq)) ||
+      (configRev != null && (!time(configRev) || configRev < state.configRev));
+    if (badClock || stale) {
       trusted = false;
+      if (authorized === false) {
+        state.authorized = false;
+        stop("denied", badClock ? state.now : now);
+      }
       state.generation++;
       queue.clear();
       regions.clear();
       gate.reset();
-      reject("clock");
+      reject(badClock ? "clock" : "revision");
+      persist();
       return inspect();
     }
     state.now = now;
     trusted = true;
-    if (
-      (authRev != null && (!time(authRev) || authRev < state.authRev)) ||
-      (configRev != null && (!time(configRev) || configRev < state.configRev))
-    ) {
-      trusted = false;
-      reject("revision");
-      return inspect();
-    }
     if (
       (authRev != null && authRev !== state.authRev) ||
       (configRev != null && configRev !== state.configRev)
     )
       stop("revision", now);
     state.authRev = authRev ?? state.authRev;
+    state.lastSeq = view.lastSeq ?? state.lastSeq;
     state.configRev = configRev ?? state.configRev;
     state.authUntil = authUntil ?? state.authUntil;
     state.authorized = (authorized ?? state.authorized) === true && time(state.authUntil);
