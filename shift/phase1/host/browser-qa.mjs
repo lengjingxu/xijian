@@ -43,6 +43,13 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    assert.ok(
+      await page.evaluate(() =>
+        [...document.querySelectorAll("button, .card, .row, h2")].every(
+          (element) => element.scrollWidth <= element.clientWidth + 1,
+        ),
+      ),
+    );
     await page.screenshot({
       path: join(folder, name + ".png"),
       fullPage: true,
@@ -55,6 +62,13 @@ try {
   assert.deepEqual(controller.view().desks, before.desks);
   assert.deepEqual(controller.view().reviews, before.reviews);
   await next("核实送达");
+  assert.match(
+    await page.locator("#advice").innerText(),
+    /11:32:00 下单.*11:44:05 记录划菜/,
+  );
+  await page.getByText("证据编号").click();
+  assert.match(await page.locator("#advice").innerText(), /E44/);
+  await page.getByText("证据编号").click();
   await shot("manager-desktop", 1366, 900);
   await shot("manager-mobile", 390, 844);
   await shot("manager-small", 320, 700);

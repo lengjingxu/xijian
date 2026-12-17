@@ -294,3 +294,13 @@ footer {
     margin-top: 8px;
   }
 }
+.card details {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #545b64;
+}
+.card summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 4px 0;
+}

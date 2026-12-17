@@ -8,6 +8,23 @@ const allowed = new Set([
 ]);
 const pick = (value, names) =>
   Object.fromEntries(names.split(" ").map((key) => [key, value[key]]));
+function facts(item, snapshot, agent) {
+  const row = snapshot.cycles[item.cycle];
+  const review = agent.reviews.find(
+    (entry) => entry.reviewId === item.reviewId,
+  );
+  const [bill, lineId] = review?.target ?? [];
+  const line = snapshot.bills?.[bill]?.lines?.find(
+    (entry) => entry.lineId === lineId,
+  );
+  return {
+    orderedAt: line?.orderedAt,
+    markedAt: line?.marked ? snapshot.bills[bill].updatedAt : undefined,
+    sampledAt: review?.sampleAt,
+    seatedAt: row.seatedAt,
+    departedAt: row.departedAt,
+  };
+}
 export function managerView({ now, snapshot, agent }, runId) {
   const { tables, cycles } = snapshot;
   const active = (item) => {
@@ -32,6 +49,7 @@ export function managerView({ now, snapshot, agent }, runId) {
       item,
       "adviceId version tableKey cycle occupancy bindingRev action reason createdAt expiresAt dueAt",
     ),
+    facts: facts(item, snapshot, agent),
     evidence: item.evidence
       .filter((ref) => typeof ref === "string" && !ref.startsWith("fact-"))
       .slice(-6),

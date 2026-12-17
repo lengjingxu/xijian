@@ -65,7 +65,18 @@ function card(item, view) {
       bindingRev,
     });
   };
-  const facts = item.evidence.join("、") || "本桌次记录";
+  const evidence = [
+    ["落座", item.facts.seatedAt],
+    ["下单", item.facts.orderedAt],
+    ["记录划菜", item.facts.markedAt],
+    ["离席登记", item.facts.departedAt],
+    ["桌面采样", item.facts.sampledAt],
+  ]
+    .filter(([, stamp]) => Number.isFinite(stamp))
+    .map(([name, stamp]) => time(stamp) + " " + name);
+  const facts = evidence.join(" · ") || "本桌次记录";
+  const refs = node("details");
+  refs.append(node("summary", "证据编号"), node("p", item.evidence.join("、")));
   return group(
     "card",
     group(
@@ -75,7 +86,8 @@ function card(item, view) {
     ),
     node("h3", actions[item.action]),
     node("div", item.reason, "reason"),
-    node("p", "依据 · " + facts),
+    node("p", facts),
+    refs,
     group(
       "row bottom",
       group(
@@ -173,6 +185,15 @@ function show(view) {
     ["changes", change, "暂无建议变化"],
   ]) {
     const items = view[target];
+    const signature = JSON.stringify([view.runId, items]);
+    if (
+      target === "advice" &&
+      items.length &&
+      find(target).dataset.signature === signature &&
+      find(target).children.length
+    )
+      continue;
+    if (target === "advice") find(target).dataset.signature = signature;
     find(target).replaceChildren(
       ...(items.length
         ? items.map((item) => render(item, view))
@@ -202,6 +223,7 @@ async function request(path, body, token = session) {
   return response.json();
 }
 function hide(message) {
+  delete find("advice").dataset.signature;
   find("workspace").hidden = true;
   find("logout").hidden = true;
   find("message").textContent = message;
