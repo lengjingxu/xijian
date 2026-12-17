@@ -140,3 +140,21 @@ test("R3 同一种子逐步与连续播放的封存摘要一致", async (context
   assert.equal(run.replay.result().outputDigest, actual.outputDigest);
   assert.equal(run.replay.result().inputDigest, actual.inputDigest);
 });
+
+test("R2 冲突桌不发决策请求，T1 越权候选只留拒绝记录", async () => {
+  const result = await play("R2");
+  const calls = result.modelAudit.calls.filter((call) => call.stage === "D");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].tableKey, "T1");
+  const agent = result.timeline.at(-1).view.agent;
+  assert.equal(
+    agent.requests.find((item) => item.stage === "D").status,
+    "invalid",
+  );
+  assert.ok(
+    !agent.changes.some(
+      (item) => item.tableKey === "T1" && item.op === "publish",
+    ),
+  );
+  assert.ok(!JSON.stringify(agent).includes("dispatch"));
+});

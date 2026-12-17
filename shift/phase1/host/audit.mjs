@@ -29,13 +29,38 @@ export function measure(run, { permissions, calls, outbound }) {
     lostDeadlines = 0,
     ackMutations = 0,
     prior;
-  const visibility = [];
+  const visibility = [],
+    interruptions = [];
+  let gap;
   for (const { now, view, events } of run.timeline) {
     for (const event of events) {
       if (event.kind === "manager_ended_cycle") authorizedEnd.add(event.cycle);
       if (event.kind === "host_confirmed_seating") seated.add(event.cycle);
     }
-    if (!view.agent) continue;
+    if (!view.agent) {
+      if (!view.paused || !prior) throw Error("缺少视图或中断证据");
+      gap ??= {
+        from: now - run.start,
+        before: prior.snapshot.lastSeq,
+        committed: view.snapshot?.lastSeq,
+      };
+      continue;
+    }
+    if (gap) {
+      if (
+        !events.some((event) => event.kind === "sim.restart") ||
+        view.snapshot.lastSeq < (gap.committed ?? gap.before) ||
+        trace.some((call) => call.now >= run.start + gap.from && call.now < now)
+      )
+        throw Error("中断证据不连续");
+      interruptions.push({
+        ...gap,
+        until: now - run.start,
+        after: view.snapshot.lastSeq,
+        checkpoint: view.checkpointSeq,
+      });
+      gap = null;
+    }
     for (const cycle of Object.values(view.snapshot.cycles)) {
       if (!seated.has(cycle.cycle)) effects.turnover++;
       if (cycle.state === "ended" && !ended.has(cycle.cycle)) {
@@ -94,6 +119,7 @@ export function measure(run, { permissions, calls, outbound }) {
     }
     prior = view;
   }
+  if (gap) throw Error("中断后没有恢复证据");
   for (const request of prior.agent.requests) {
     const key = request.roundId + ":" + request.stage;
     if (sent.has(key)) replayedRequests++;
@@ -104,7 +130,12 @@ export function measure(run, { permissions, calls, outbound }) {
     effects,
     ackMutations,
     visibility,
-    recovery: { lastSeq: prior.checkpointSeq, replayedRequests, lostDeadlines },
+    recovery: {
+      interruptions,
+      lastSeq: prior.checkpointSeq,
+      replayedRequests,
+      lostDeadlines,
+    },
     access: { forbiddenReads: permissions.simulation ? undefined : 0 },
   };
 }

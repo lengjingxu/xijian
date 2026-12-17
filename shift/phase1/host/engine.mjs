@@ -181,14 +181,26 @@ async function step({ batch, replies }) {
   const facts = events.filter(
     (event) => !event.kind.startsWith("sim.") && event.kind !== "manager_ack",
   );
-  if (interrupt === "before") return rollback(facts, statuses);
+  if (interrupt === "before") {
+    const result = rollback(facts, statuses);
+    close();
+    return result;
+  }
   const receipts = facts.map((event) => memory.ingest(event));
   const snapshot = memory.snapshot();
   seq = snapshot.lastSeq;
   if (interrupt === "corrupt") {
     const db = new DatabaseSync(path);
-    db.exec("UPDATE checkpoint SET hash='invalid' WHERE name='projection'");
-    db.close();
+    try {
+      const result = db
+        .prepare("UPDATE checkpoint SET hash='invalid' WHERE name='projection'")
+        .run();
+      if (result.changes !== 1) throw Error("未找到投影");
+      if (JSON.stringify(snapshot) !== JSON.stringify(memory.snapshot()))
+        throw Error("投影重建不一致");
+    } finally {
+      db.close();
+    }
   }
   if (interrupt === "after") {
     close();
@@ -199,7 +211,8 @@ async function step({ batch, replies }) {
     now,
     snapshot,
     events: facts.filter((_, index) => receipts[index].status === "accepted"),
-    frames: resources.capture(() => regions(frames)),
+    frames:
+      authorized && trusted ? resources.capture(() => regions(frames)) : [],
     online: online && !recovering,
     authorized,
     clockTrusted: trusted && snapshot.clockTrusted,
@@ -227,7 +240,7 @@ async function step({ batch, replies }) {
     acknowledgements,
     traffic,
     checkpointSeq: memory.loadAgent()?.seq,
-    display: screen && phone,
+    display: screen && phone && authorized && trusted,
   };
 }
 function rollback(facts, statuses) {
