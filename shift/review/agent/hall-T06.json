@@ -1,0 +1,22 @@
+{
+  "model": "MiniCPM5-15B-A2.5B",
+  "endpoint": "https://api.modelbest.cn/v1/chat/completions",
+  "requested": "2026-12-16T11:04:07.718Z",
+  "ms": 620,
+  "input": {
+    "facts": {
+      "visible": true,
+      "seated": false,
+      "remains": false,
+      "conflict": false
+    },
+    "seat": null,
+    "order": null
+  },
+  "requestSha": "9302738e73c1e3a2239693bede8aaee84a72b20be1569f8ef5e75f0576554d96",
+  "instructions": "/no_think 你是前厅店长。只输出 JSON {\"action\":\"...\",\"reason\":\"40字以内引用事实\",\"after\":整数秒}。action 只能为 wait等待、manual人工核对、welcome接待、chase催菜、payment私下核款、recheck空桌复查、monitor正常观察。图像是单帧事实，不代表离席、付款或上桌。看不清或冲突选manual。seat为null或unknown或order为null选wait。order为none表示确认未点单，和null不同。有人且稳定在座，接待超时未接待选welcome；待上菜超时且未催选chase；已接待无超时选monitor。有人不能收台。无人但历史仍在席选wait，不能认定离席。已确认离席，账款待核先选payment；款已核且有残留选recheck。不可直接派单、关单或翻台。已经处理的不要重复提醒。after 取5至300，理由用中文，禁止在理由中使用英文字段名。",
+  "raw": "{\"action\":\"wait\",\"reason\":\"座位为空且订单为空，无法确认有人或离席\",\"after\":10}",
+  "binding": "6856400384682dc50ef1bf9ec19b1d6e9895e947d6080bae982a3a2a2e2f3a17",
+  "id": "hall-T06",
+  "imageSha": "d8ea2eef4228af4cd99a1b8f00070cd197f99e50fbae408cd7c7d0c9e513471d"
+}

@@ -151,7 +151,7 @@ export class Manager {
           result = await this.device.run(job, job.frame);
         } catch (error) {
           reason =
-            /^(http_[0-9]+|duplicate_frame|invalid_response|invalid_facts|unapproved|sample_changed)$/.test(
+            /^(missing_frame|http_[0-9]+|duplicate_frame|invalid_response|invalid_facts|unapproved|sample_changed)$/.test(
               error.message,
             )
               ? error.message
@@ -162,6 +162,13 @@ export class Manager {
           if (current.cycle !== job.cycle || current.rev !== job.rev) return;
           const now = this.clock();
           job.attempt++;
+          if (reason === "missing_frame") {
+            delete job.evidence;
+            job.due = null;
+            job.phase = "hold";
+            this.save(job, reason);
+            return;
+          }
           if (reason) {
             delete job.evidence;
             if (

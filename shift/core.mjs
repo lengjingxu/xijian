@@ -110,6 +110,12 @@ export function apply(table, event, now, config = limits) {
       table.arrived = now;
       note("新客落座");
       break;
+    case "noOrder":
+      requireState(active && !table.items.length && !table.orderKnown);
+      table.orderKnown = true;
+      table.noOrderAt = now;
+      note("已核实未点单");
+      break;
     case "greet":
       requireState(active && !table.greeted);
       table.greeted = now;

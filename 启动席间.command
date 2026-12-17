@@ -7,10 +7,10 @@ if [[ "$(uname -m)" != arm64 ]]; then export PATH="/usr/local/bin:$PATH"; fi
 if ! node -e 'process.exit(parseInt(process.versions.node)<24?1:0)' || ! ffmpeg -version >/dev/null; then
  echo '需要 Node.js 24+ 和 FFmpeg。若系统阻止运行，请按 macOS 提示检查应用来源。';exit 1
 fi
-export PORT="${PORT:-5167}"
+export PORT="${PORT:-5181}"
 export SHIFT_MODE="${SHIFT_MODE:-replay}"
 url="http://127.0.0.1:$PORT"
-ready(){ /usr/bin/curl --max-time 1 -fs "$url/health" | /usr/bin/grep -Fq "\"product\":\"shift-harness\",\"mode\":\"$SHIFT_MODE\""; }
+ready(){ /usr/bin/curl --max-time 1 -fs "$url/health" | /usr/bin/grep -Fq "\"product\":\"shift-vision\",\"mode\":\"$SHIFT_MODE\""; }
 launch_shift_browser(){ echo "${url}　$SHIFT_MODE"; if [[ "${SHIFT_HEADLESS:-0}" != 1 ]]; then /usr/bin/open "$url"; fi; }
 if ready; then launch_shift_browser; exit 0; fi
 node server.mjs &

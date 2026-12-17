@@ -37,7 +37,12 @@ test("离席倒计时遇短暂回座、断流或不确定会重置", () => {
 import { floor } from "./floor.mjs";
 function setup(id, scenario) {
   let time = now;
-  const app = floor(":memory:", "replay", scenario, () => time);
+  const app = floor(
+    ":memory:",
+    "replay",
+    scenario ?? ["dirty", "dirty", "clean"],
+    () => time,
+  );
   const row = () => app.view().tables.find((value) => value.id === id);
   const act = (type, payload = {}) => {
     const { revision, edge } = row();
@@ -216,7 +221,8 @@ test("复拍中停机等待原任务写完，同库重启不重复开单", async
   const dir = mkdtempSync(join(tmpdir(), "shift-stop-")),
     path = join(dir, "desk.sqlite");
   let time = now;
-  const start = () => floor(path, "replay", undefined, () => time);
+  const start = () =>
+    floor(path, "replay", ["dirty", "dirty", "clean"], () => time);
   try {
     const app = start();
     const table = () => app.view().tables[4];
@@ -312,5 +318,62 @@ test("同桌前后图与输入摘要逐帧吻合，翻台后旧地址失效", as
     assert.equal(hash(app.image(frame.src)), frame.src.split("/").at(-1));
   act("reset");
   for (const frame of frames) assert.equal(app.image(frame.src), undefined);
+  await app.close();
+});
+import { samples, readRecord, bytes, parse } from "./review.mjs";
+import { observation, protect } from "./agent.mjs";
+test("实际推理记录按原图、选区、视频时间、发送字节及请求绑定", () => {
+  assert.equal(samples.length, 21);
+  const hashes = new Set();
+  for (const item of samples) {
+    const record = readRecord(item);
+    assert.equal(record.status, 200, item.id);
+    assert.equal(record.sentSha, item.sha);
+    assert.ok(record.facts);
+    assert.equal(record.sample.id, item.id);
+    hashes.add(record.sentSha);
+    if (item.video)
+      assert.equal(
+        item.video.seconds,
+        Number((item.video.index / 30).toFixed(6)),
+      );
+    if (item.group === "table")
+      assert.equal(readRecord(item, true).sentSha, item.sha);
+  }
+  assert.equal(hashes.size, 21);
+  const sample = samples[0];
+  assert.ok(readRecord({ ...sample, rect: [1, 2, 3, 4] }).error);
+  assert.throws(() => bytes(sample.source, samples[1].sourceSha));
+  assert.equal(parse("{}"), null);
+});
+test("同帧矛盾、未识别、未知、请求失败均不推断已清理", () => {
+  const example = samples[0],
+    first = observation(readRecord(example), readRecord(example, true), true);
+  assert.equal(first.conflict, true);
+  assert.equal(protect({ facts: first }, null).action, "manual");
+  assert.equal(observation(null), null);
+  assert.equal(observation({ error: "失败" }), null);
+  assert.equal(
+    protect(
+      {
+        facts: observation({
+          facts: { clear: true, occupied: null, dirty: false },
+        }),
+      },
+      null,
+    ).action,
+    "manual",
+  );
+});
+test("正式业务无本桌新帧时不能调用预设画面、生成收台单或关单", async () => {
+  const app = floor(":memory:", "replay");
+  const row = () => app.view().tables[4];
+  app.act({ id: "T05", type: "leave", revision: row().revision });
+  await app.tick();
+  assert.equal(row().edge.phase, "hold");
+  assert.equal(row().edge.reason, "missing_frame");
+  assert.equal(row().dirty, null);
+  assert.deepEqual(row().pictures, []);
+  assert.equal(app.view().tasks.length, 0);
   await app.close();
 });

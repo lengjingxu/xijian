@@ -1,3 +1,4 @@
+import { reviewRoute } from "./review-route.mjs";
 import { createServer } from "node:http";
 import { floor } from "./floor.mjs";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
@@ -12,11 +13,13 @@ process.umask(0o077);
 const mode = process.env.SHIFT_MODE || "replay";
 execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
 const service = floor(
-  process.env.STORE_DB || "data/shift-" + mode + ".sqlite",
+  process.env.STORE_DB || "data/verified-" + mode + ".sqlite",
   mode,
   mode === "replay" && process.env.SHIFT_TEST === "rework"
     ? ["dirty", "dirty", "dirty", "clean"]
-    : undefined,
+    : mode === "replay" && process.env.SHIFT_TEST === "normal"
+      ? ["dirty", "dirty", "clean"]
+      : undefined,
 );
 const timer = setInterval(
   () => service.tick().catch((error) => console.error(error.message)),
@@ -39,8 +42,24 @@ const server = createServer(async (req, res) => {
       return send({ error: "仅限本机" }, 403);
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self';img-src 'self' data: blob:;style-src 'self' 'unsafe-inline';frame-ancestors 'none'",
+      "default-src 'self';connect-src 'self' blob:;img-src 'self' data: blob:;style-src 'self' 'unsafe-inline';frame-ancestors 'none'",
     );
+    if (url.pathname === "/review" || url.pathname.startsWith("/review/"))
+      return await reviewRoute(req, res, url.pathname, send);
+    if (req.method === "POST" && /^\/assess\/T0[1-8]$/.test(url.pathname)) {
+      if (
+        !process.env.MODELBEST_API_KEY ||
+        req.headers.origin !== "http://" + host ||
+        !req.headers["x-visit"]
+      )
+        return send({}, 403);
+      return send(
+        await service.station.preview(
+          url.pathname.slice(-3),
+          req.headers["x-visit"],
+        ),
+      );
+    }
     if (req.method === "GET") {
       if (mode === "replay" && /^\/calibration\/T0[1-8]$/.test(url.pathname)) {
         const file = "frames/" + url.pathname.slice(-3) + "-left.jpg";
@@ -67,8 +86,12 @@ const server = createServer(async (req, res) => {
         return res.end(data);
       }
       if (url.pathname === "/health")
-        return send({ product: "shift-harness", mode });
-      if (url.pathname === "/api") return send(service.view());
+        return send({ product: "shift-vision", mode });
+      if (url.pathname === "/api")
+        return send({
+          ...service.view(),
+          agentOnline: !!process.env.MODELBEST_API_KEY,
+        });
       if (
         url.pathname === "/changes" &&
         process.env.STORE_TOKEN &&
