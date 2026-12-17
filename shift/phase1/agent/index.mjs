@@ -1,5 +1,5 @@
 import { createGate, hash, id, time } from "./gate.mjs";
-import { project, business } from "./skills.mjs";
+import { project, serviceTasks, observeScene } from "./skills.mjs";
 import { ledger } from "./ledger.mjs";
 
 const forever = Number.MAX_SAFE_INTEGER;
@@ -60,6 +60,7 @@ export function createAgent({
         versions: {},
         counters: { ...counts(), byTable: {} },
         cursors: [],
+        clues: {},
         lastStart: -3000,
         lastVision: {},
         streak: 0,
@@ -128,6 +129,7 @@ export function createAgent({
   }
   function stop(reason, now) {
     state.generation++;
+    state.clues = {};
     for (const review of [...state.reviews]) book.cancel(review, now, reason);
     queue.clear();
     regions.clear();
@@ -144,13 +146,23 @@ export function createAgent({
     Object.assign(job, extra);
     queue.set(tableKey, job);
   }
-  function reconcile(now) {
+  function reconcile(now, observed) {
     for (const [tableKey, job] of queue)
       if (job.stamp !== stamp(rows.get(tableKey)) || now - job.queuedAt >= 45000) queue.delete(tableKey);
     for (const item of [...state.reviews])
       if (rows.get(item.tableKey)?.scope !== item.scope) book.cancel(item, now, "binding");
+    for (const [key, clue] of Object.entries(state.clues)) {
+      const row = rows.get(key);
+      if (
+        row?.scope !== clue.scope ||
+        row.returnedAt !== clue.returnedAt ||
+        (time(clue.awayAt) && row.leftAt != null) ||
+        (time(clue.sampleAt) && (!row.paid || row.cleaned || row.leftAt == null))
+      )
+        delete state.clues[key];
+    }
     for (const row of rows.values()) {
-      const tasks = business(row, now);
+      const tasks = serviceTasks(row, now, state.clues[row.tableKey]);
       const wanted = new Set(tasks.map((task) => hash([task.action, task.target])));
       for (const review of [...state.reviews])
         if (review.scope === row.scope && !wanted.has(hash([review.action, review.target])))
@@ -163,7 +175,7 @@ export function createAgent({
         )
           book.pending(review, now, "expired");
         if (review.state === "queued" && !state.online) book.pending(review, now, "offline");
-        if (review.state === "queued" && !review.sent)
+        if (review.state === "queued" && !review.sent && row.tableKey !== observed)
           schedule(row.tableKey, now, review.priority, { text: true });
       }
     }
@@ -182,6 +194,20 @@ export function createAgent({
       }
       for (const result of gate.sample(frame, now)) {
         const { tableKey, reason, device } = result;
+        for (const [key, clue] of Object.entries(state.clues)) {
+          if (clue.device !== device || (tableKey && tableKey !== key)) continue;
+          const review = state.reviews.find(
+            (item) => item.tableKey === key && item.action === "recheck",
+          );
+          if (reason || result.changed) {
+            if (review) book.hide(review, now, reason || "change");
+            if (review && review.dueAt <= now && reason) review.pendingReason = "manual";
+          }
+          if ((result.regionRev != null && result.regionRev !== clue.regionRev) || reason === "moved") {
+            delete state.clues[key];
+            if (review) book.cancel(review, now, "region");
+          }
+        }
         if (reason) {
           if (reason === "busy") fault("camera", reason, now);
           else reject(reason, tableKey, "camera", now);
@@ -329,12 +355,22 @@ export function createAgent({
           capturedAt + 45000,
           validVision,
         );
-        if (!facts || facts.conflict || facts.visible !== true || facts.seated === null) return;
+        const row = rows.get(job.tableKey);
+        if (!facts || !row || !current(job, clock())) return;
+        const clue = observeScene(row, frame, facts, state.clues[job.tableKey]);
+        if (clue) state.clues[job.tableKey] = clue;
+        else delete state.clues[job.tableKey];
+        reconcile(clock(), job.tableKey);
+        if (clue?.blocked || facts.visible !== true || facts.seated === null) return;
       }
       const review = state.reviews
         .filter((item) => item.tableKey === job.tableKey && item.state === "queued" && !item.sent)
         .sort((first, second) => first.priority - second.priority || first.dueAt - second.dueAt)[0];
-      if (review) await decideOne(job, review);
+      if (
+        review &&
+        (review.action !== "recheck" || (job.visual && review.sampleAt === frame.capturedAt))
+      )
+        await decideOne(job, review);
     } finally {
       busy = false;
     }

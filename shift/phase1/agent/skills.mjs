@@ -215,3 +215,65 @@ export function business(row, now, absent = false) {
   }
   return tasks;
 }
+
+export function serviceTasks(row, now, clue) {
+  if (clue?.blocked) return [];
+  const awayAt = row.leftAt == null ? (row.awayAt ?? clue?.awayAt) : null;
+  const tasks = business(row, now, time(awayAt));
+  if (time(awayAt)) {
+    const due = awayAt + 120000;
+    const waiting = now < due;
+    tasks.push({
+      action: waiting ? "away" : "departure",
+      priority: 1,
+      at: due,
+      after: 120,
+      reason: waiting ? "暂离线索待核，等待回座。" : "暂离满两分钟，请核实是否离席。",
+      basis: awayAt,
+      evidence: refs(row.evidence, clue?.ref),
+    });
+  }
+  if (row.leftAt != null && row.paid && !row.cleaned && time(clue?.sampleAt)) {
+    tasks.push({
+      action: "recheck",
+      priority: 3,
+      at: clue.sampleAt,
+      after: 180,
+      sampleAt: clue.sampleAt,
+      reason: clue.followup ? "桌面有新变化，建议人工复核。" : "离席后观察到桌面有残留，建议稍后复查。",
+      text: true,
+      basis: clue.ref,
+      until: clue.sampleAt + 45000,
+      evidence: refs(row.evidence, clue.ref),
+    });
+  }
+  return tasks;
+}
+
+export function observeScene(row, frame, facts, previous) {
+  const { capturedAt } = frame;
+  if (capturedAt < Math.max(row.leftAt ?? 0, row.returnedAt ?? 0, row.seatedAt ?? 0)) return previous;
+  const base = {
+    scope: row.scope,
+    ref:
+      "scene-" +
+      hash([
+        frame.device,
+        frame.boot,
+        frame.regionRev,
+        frame.tableKey,
+        frame.frameSeq,
+        capturedAt,
+      ]).slice(0, 16),
+    device: frame.device,
+    regionRev: frame.regionRev,
+    returnedAt: row.returnedAt,
+  };
+  if (facts.conflict || (facts.seated && row.leftAt != null)) return { ...base, blocked: true };
+  if (facts.visible !== true || facts.seated === null || previous?.blocked) return previous;
+  if (facts.seated) return null;
+  if (row.leftAt == null) return previous ?? { ...base, awayAt: capturedAt };
+  if (!row.paid || row.cleaned || facts.remains !== true) return null;
+  if (time(previous?.sampleAt) && capturedAt < previous.sampleAt + 180000) return previous;
+  return { ...base, sampleAt: capturedAt, followup: time(previous?.sampleAt) };
+}
