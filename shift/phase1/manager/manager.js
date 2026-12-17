@@ -135,7 +135,14 @@ function review(item) {
     group(
       "end",
       node("b", time(item.dueAt)),
-      node("p", pending ? "到期待核" : "计划复查"),
+      node(
+        "p",
+        pending
+          ? item.pendingReason === "manual"
+            ? "不可观测，待人工核实"
+            : "到期待核"
+          : "计划复查",
+      ),
     ),
   );
 }

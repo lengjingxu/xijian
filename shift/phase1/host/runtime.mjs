@@ -20,6 +20,7 @@ export async function startRun({
   onStep,
   interactive = false,
   alterHidden = false,
+  cameraBusyAt,
 } = {}) {
   const runId = randomUUID();
   const storeKey = scenario === "messages17" ? "sim-store" : "lunch";
@@ -77,6 +78,21 @@ export async function startRun({
             ? { ...input, expect: [false], truth: { served: true } }
             : input,
         );
+        if (
+          cameraBusyAt != null &&
+          [cameraBusyAt, cameraBusyAt + 1000].includes(batch.now)
+        ) {
+          batch.events = [
+            ...batch.events,
+            {
+              env: "offline",
+              storeKey,
+              kind: "sim.o5",
+              active: batch.now === cameraBusyAt,
+              receivedAt: batch.now,
+            },
+          ];
+        }
         if (interactive)
           batch.events = batch.events.filter(
             (event) => event.kind !== "manager_ack",

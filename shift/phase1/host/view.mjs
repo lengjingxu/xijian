@@ -62,7 +62,9 @@ export function managerView({ now, snapshot, agent }, runId) {
   }));
   const reviews = agent.reviews
     .filter(active)
-    .map((item) => pick(item, "tableKey cycle action state dueAt"))
+    .map((item) =>
+      pick(item, "tableKey cycle action state dueAt pendingReason"),
+    )
     .sort((left, right) => left.dueAt - right.dueAt);
   const changes = agent.changes
     .filter(
