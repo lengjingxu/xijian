@@ -3,14 +3,14 @@ import { at, schedule, dish } from "./events.mjs";
 export function lunch() {
   const { events, add, seat, bind, order, ack } = schedule();
   const welcome = (time, cycle) =>
-    add(time, "manager_confirmed_reception", { cycle });
+    add(time, "manager_confirmed_greeting", { cycle });
   const status = (time, bill, sourceVersion, status = "checked_out") =>
     add(time, "order_status", { bill, sourceVersion, status });
   const delivery = (time, cycle, bill, lineId, id) =>
     add(
       time,
       "manager_confirmed_delivery",
-      { cycle, bill, lineId, count: 1 },
+      { cycle, bill, lineId, qty: 1 },
       id,
     );
   const end = (time, cycle, tableKey) =>

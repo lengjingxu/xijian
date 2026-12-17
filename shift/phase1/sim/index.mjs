@@ -90,7 +90,9 @@ export function createReplay({
     sealed,
     failed,
     previous;
-  const timeline = [];
+  const timeline = [],
+    samples = [];
+  const last = new Map();
   const meta = {
     scenario,
     seed,
@@ -118,10 +120,56 @@ export function createReplay({
         events.some((event) => event.kind === "sim.restart"),
       );
       const batch = { now, events, frames };
+      for (const frame of frames) {
+        const prior = last.get(frame.tableKey);
+        const delta = prior
+          ? frame.grid.filter(
+              (cell, index) => Math.abs(cell - prior.grid[index]) > 10,
+            ).length / frame.grid.length
+          : null;
+        const health =
+          frame.quality !== "ok" ||
+          frame.cropDigest !== digest(frame.grid) ||
+          frame.capturedAt !== now ||
+          prior?.frameSeq >= frame.frameSeq;
+        if (
+          !prior ||
+          health ||
+          prior.boot !== frame.boot ||
+          delta > 0 ||
+          prior.regionRev !== frame.regionRev ||
+          now === plan.end
+        ) {
+          const {
+            tableKey,
+            boot,
+            regionRev,
+            capturedAt,
+            frameSeq,
+            quality,
+            cropDigest,
+          } = frame;
+          samples.push({
+            now,
+            tableKey,
+            boot,
+            regionRev,
+            capturedAt,
+            frameSeq,
+            quality,
+            cropDigest,
+            delta,
+          });
+        }
+        last.set(frame.tableKey, frame);
+      }
       input.update(JSON.stringify(batch));
       models?.begin(batch, plan.model, slots);
       const result = await step(structuredClone(batch));
-      const encoded = JSON.stringify(result ?? null, canonical);
+      const view = result?.now === now ? { ...result, now: undefined } : result;
+      if (view?.snapshot?.now === now)
+        view.snapshot = { ...view.snapshot, now: undefined };
+      const encoded = JSON.stringify(view ?? null, canonical);
       output.update(JSON.stringify([now, encoded]));
       if (encoded !== previous || events.length || now === plan.end) {
         timeline.push({ now, events, view: JSON.parse(encoded) });
@@ -136,8 +184,10 @@ export function createReplay({
           inputDigest: input.digest("hex"),
           outputDigest: output.digest("hex"),
           timeline,
+          samples,
           modelAudit: models?.audit(),
         };
+        sealed.sealDigest = digest(sealed);
       }
       return { now, events: structuredClone(events), result, done: !!sealed };
     } catch (error) {

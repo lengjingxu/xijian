@@ -19,7 +19,7 @@ test("each independent fault plan delivers only present facts in receive order",
         }
         assert.equal(
           frames.length,
-          scenario === "R2" ? 8 : now === start + 191999 ? 0 : 2,
+          scenario === "R2" ? 8 : (now - start) % 1000 !== 0 ? 0 : 2,
         );
         assert.doesNotMatch(
           JSON.stringify({ events, frames }),

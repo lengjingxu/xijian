@@ -112,7 +112,7 @@ export function faultPlan(name) {
         cycle: "L01",
         bill: "B01",
         lineId: "I1",
-        count: 1,
+        qty: 1,
       });
       swap(7000, "T1", "L01");
       plan.model = { decisionDelay: 5000 };
@@ -198,7 +198,7 @@ export function faultPlan(name) {
     }
     case "P1": {
       open();
-      add(start + 3000, "sync_progress", { syncedCheckoutTime: start + 2000 });
+      add(start + 3000, "sync_watermark", { syncedCheckoutTime: start + 2000 });
       const version = mark();
       events.push({
         ...version,
@@ -219,39 +219,66 @@ export function faultPlan(name) {
         coverage: "partial",
         lines: [],
       });
-      control(11000, "page_failure", { page: 2 });
+      add(start + 10500, "sync_page", {
+        partition: "p",
+        cursor: "A",
+        success: true,
+      });
+      add(start + 11000, "sync_page", {
+        partition: "p",
+        cursor: "B",
+        success: false,
+      });
       break;
     }
     case "P2": {
-      open();
-      seat(start, "T2", "L02");
+      seat(start, "T1", "L01");
+      add(start + 1000, "manager_confirmed_join", { cycle: "L01", to: "T2" });
+      add(start + 2000, "manager_confirmed_unlink", {
+        cycle: "L01",
+        tableKey: "T2",
+      });
+      seat(start + 2500, "T2", "L02");
+      order(start + 2500, "T1", "B01", 1, [line]).unionType = "child";
+      bind(start + 2600, "T1", "L01", "B01");
       const weight = {
         ...line,
         count: 1.5,
         unit: "kg",
         retiredQty: 0.5,
-        batch: 1,
+        batch: "1",
       };
       order(start + 3000, "T2", "B02", 1, [
         weight,
-        { ...line, lineId: "I2", batch: 2 },
-      ]);
+        { ...line, lineId: "I2", batch: "2" },
+      ]).unionType = "child";
       bind(start + 4000, "T2", "L02", "B02");
-      add(start + 5000, "manager_confirmed_union", {
+      add(start + 5000, "order_snapshot", {
         bill: "B03",
+        sourceVersion: 1,
+        status: "ordered",
+        unionType: "mother",
         children: ["B01", "B02"],
+        lines: [line],
       });
-      add(start + 6000, "manager_confirmed_unlink", { bill: "B03" });
+      order(start + 6000, "T2", "B04", 1, [
+        { ...weight, count: 0.4, retiredQty: 0 },
+      ]);
+      order(start + 6000, "T2", "B05", 1, [
+        { ...weight, count: 0.6, retiredQty: 0 },
+      ]);
       add(start + 7000, "manager_confirmed_split", {
+        cycle: "L02",
         bill: "B02",
         lineId: "I1",
         allocations: [
-          { bill: "B04", qty: 0.4 },
-          { bill: "B05", qty: 0.6 },
+          { bill: "B04", lineId: "I1", qty: 0.4 },
+          { bill: "B05", lineId: "I1", qty: 0.6 },
         ],
         unit: "kg",
       });
       add(start + 8000, "manager_confirmed_split", {
+        cycle: "L02",
         bill: "B02",
         lineId: "I2",
         allocations: [],
@@ -259,7 +286,7 @@ export function faultPlan(name) {
       add(start + 9000, "order_snapshot", {
         bill: "B06",
         tableKey: "T1",
-        type: 300,
+        type: "delivery",
         sourceVersion: 1,
         status: "ordered",
         lines: [line],
@@ -277,7 +304,7 @@ export function faultPlan(name) {
         cycle: "L01",
         bill: "B01",
         lineId: "I1",
-        count: 1,
+        qty: 1,
       });
       ack(start + 305000, "L01");
       control(306000, "phone", { online: true });
