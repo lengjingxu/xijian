@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 export const digest = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-export function camera({ seed, start, changes, tables, disturb }) {
+export function camera({ seed, start, changes, tables, disturb, slots }) {
   let boot = 1,
     frameSeq = 0,
     cursor = 0,
@@ -46,6 +46,7 @@ export function camera({ seed, start, changes, tables, disturb }) {
         grid,
         quality: "ok",
       };
+      slots?.set(observationId, level);
       disturb?.(frame, now - start, index + 1);
       return frame;
     });

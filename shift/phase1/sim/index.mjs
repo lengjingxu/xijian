@@ -79,7 +79,8 @@ export function createReplay({
   if (!Number.isSafeInteger(seed)) throw new TypeError("integer seed required");
   const plan = script(scenario);
   const { times, batches } = calendar(plan);
-  const sample = camera({ ...plan, seed });
+  const slots = new Map();
+  const sample = camera({ ...plan, seed, slots });
   const input = createHash("sha256"),
     output = createHash("sha256");
   let cursor = 0,
@@ -111,13 +112,14 @@ export function createReplay({
       const events = (batches.get(now) ?? []).sort(
         (left, right) => priority(left) - priority(right),
       );
+      slots.clear();
       const frames = sample(
         now,
         events.some((event) => event.kind === "sim.restart"),
       );
       const batch = { now, events, frames };
       input.update(JSON.stringify(batch));
-      models?.begin(batch, plan.model);
+      models?.begin(batch, plan.model, slots);
       const result = await step(structuredClone(batch));
       const encoded = JSON.stringify(result ?? null, canonical);
       output.update(JSON.stringify([now, encoded]));
