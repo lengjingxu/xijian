@@ -294,3 +294,25 @@ test("P2 retirement cannot silently exceed allocated quantities or create lineag
   send({ ...order, bill: "X", children: ["Y"] });
   assert.equal(send({ ...order, bill: "Y", children: ["X"] }), "conflict");
 });
+test("host aliases retain timestamps, decimal delivery quantities and source watermark", (context) => {
+  const { send, snap } = setup(context);
+  send(seat);
+  send({
+    kind: "manager_confirmed_reception",
+    cycle: "C1",
+    occurredAt: dinner + 1,
+  });
+  assert.equal(
+    send({ kind: "manager_confirmed_union", cycle: "C1", to: "T2" }),
+    "accepted",
+  );
+  send({ ...order, lines: [{ ...line, count: 2, batch: 7 }] });
+  send(bind);
+  send({ ...delivery, count: 0.75 });
+  send({ kind: "sync_progress", syncedCheckoutTime: dinner });
+  const state = snap();
+  assert.equal(state.cycles.C1.greetedAt, dinner + 1);
+  assert.equal(state.cycles.C1.lines[0].batch, "7");
+  assert.equal(state.cycles.C1.lines[0].remaining, 1.25);
+  assert.equal(state.watermarks["sim-store"], dinner);
+});

@@ -83,7 +83,8 @@ function flag(value) {
 function line(input) {
   const result = {
     lineId: id(input.lineId),
-    ...select(input, "sku batch parentItemNo kitchen serving status"),
+    ...select(input, "sku parentItemNo kitchen serving status"),
+    ...select(input, "batch", (value) => id(String(value))),
     ...select(input, "marked retired", flag),
     ...select(input, "count retiredQty", quantity),
     ...select(input, "orderedAt calledAt modifiedAt", instant),
@@ -98,10 +99,10 @@ function line(input) {
   check((result.retiredQty ?? 0) <= (result.count ?? 0));
   return result;
 }
-function allocation(input) {
+function allocation(input, fallbackLine) {
   return {
     bill: id(input.bill),
-    lineId: id(input.lineId),
+    lineId: id(input.lineId ?? fallbackLine),
     ...select(input, "cycle"),
     ...select(input, "qty deliveredQty", quantity),
   };
@@ -127,7 +128,13 @@ export function normalize(input, scope, clock) {
       "scope_mismatch",
     );
   }
-  const kind = id(input.kind).replaceAll(".", "_");
+  const name = id(input.kind).replaceAll(".", "_");
+  const aliases = {
+    manager_confirmed_reception: "manager_confirmed_greeting",
+    sync_progress: "sync_watermark",
+    manager_confirmed_union: "manager_confirmed_join",
+  };
+  const kind = aliases[name] ?? name;
   check(kinds.has(kind), "unknown_kind");
   const eventId = id(input.eventId);
   const data =
@@ -138,14 +145,16 @@ export function normalize(input, scope, clock) {
   const occurredAt =
     input.occurredAt == null ? null : instant(input.occurredAt);
   check(occurredAt === null || occurredAt <= receivedAt, "future_fact");
+  const manual = kind.startsWith("manager_") || kind.startsWith("host_");
+  const defaults = {
+    visual_observation: "sim.vision",
+    kitchen_done: "sim.kitchen",
+  };
   const source = id(
-    input.source ??
-      (kind.startsWith("manager_") || kind.startsWith("host_")
-        ? "sim.host"
-        : "sim.pos"),
+    input.source ?? defaults[kind] ?? (manual ? "sim.host" : "sim.pos"),
   );
   check(/^sim(?:[._-]|$)/.test(source), "offline_only");
-  if (kind.startsWith("manager_") || kind.startsWith("host_"))
+  if (manual)
     check(
       !["sim.pos", "sim.meituan", "sim.vision", "sim.kitchen"].includes(source),
       "invalid_authority",
@@ -176,6 +185,12 @@ export function normalize(input, scope, clock) {
   };
   if (kind.startsWith("order_") || kind === "detail_snapshot")
     fact.bill = id(data.bill ?? data.subject);
+  if (
+    kind === "manager_confirmed_delivery" &&
+    fact.qty == null &&
+    data.count != null
+  )
+    fact.qty = quantity(data.count);
   if (input.sourceVersion != null) {
     const version = Number(input.sourceVersion);
     check(
@@ -202,7 +217,9 @@ export function normalize(input, scope, clock) {
   }
   if (data.allocations != null) {
     check(Array.isArray(data.allocations) && data.allocations.length <= 1000);
-    fact.allocations = data.allocations.map(allocation);
+    fact.allocations = data.allocations.map((item) =>
+      allocation(item, fact.lineId),
+    );
   }
   if (data.children != null) fact.children = data.children.map(id);
   return {
