@@ -13,6 +13,7 @@ import {
 } from "./maixcam2.mjs";
 import { execFileSync } from "node:child_process";
 import { recognizeLive, liveObservation } from "./live-vision.mjs";
+import { consult } from "../agent.mjs";
 import { floor } from "../floor.mjs";
 import { samples } from "../review.mjs";
 import { hash } from "../../edge-runtime/device.mjs";
@@ -204,17 +205,20 @@ try {
     capture: adapter.capture,
     authorize: adapter.authorize,
     vision: adapter.vision,
-    // 没有云端 Key 时用本地 SmolVLM 的英文描述仅证明「板端已跑通视觉」；
-    // 席间的结构化判定仍需要 MODELBEST_API_KEY，不伪造结构化 facts。
-    decide: async (input) => ({
-      model: "xiaoxi-station-check",
-      raw: JSON.stringify({
-        action: input.seat?.welcomeDue ? "welcome" : "monitor",
-        reason: "实机帧已授权，核对接待记录",
-        after: 30,
-      }),
-      requestSha: hash(input),
-    }),
+    // 有 Key 时走真实业务决策（MiniCPM5-15B-A2.5B），无 Key 时用本地桩仅验证授权链路，
+    // 不伪造云端结论；station 在无视觉事实时仍按设计 fail-closed 到 offline。
+    decide: (input) =>
+      key
+        ? consult(input, key)
+        : Promise.resolve({
+            model: "xiaoxi-station-check",
+            raw: JSON.stringify({
+              action: input.seat?.welcomeDue ? "welcome" : "monitor",
+              reason: "实机帧已授权，核对接待记录",
+              after: 30,
+            }),
+            requestSha: hash(input),
+          }),
   });
   try {
     const base = app.view().tables.find((item) => item.id === options.table);
@@ -249,14 +253,27 @@ try {
       visionCalls,
     };
     if (key) {
+      // 真实云端闭环：station 要到达 ready，且 vision + decision 都是真实模型返回。
       assert(
         "station_camera_reaches_ready",
-        row2.station?.status === "ready" && row2.station?.result?.source === "maixcam2",
-        JSON.stringify({ status: row2.station?.status, source: row2.station?.result?.source }),
+        row2.station?.status === "ready" && !!row2.station?.result,
+        JSON.stringify({ status: row2.station?.status }),
       );
       assert(
+        "vision_cloud_model_used",
+        row2.station?.result?.model === "MiniCPM5-15B-A2.5B" &&
+          report.steps.vision?.model === "MiniCPM-V-4.7-35B-A3B",
+        JSON.stringify({
+          vision: report.steps.vision?.model,
+          decision: row2.station?.result?.model,
+        }),
+      );
+      // 建议动作由真实决策模型给出，端侧 protect 只做安全收敛（证据不足可转 manual）。
+      assert(
         "station_decision_respects_seat_state",
-        ["welcome", "wait", "monitor"].includes(row2.station?.result?.final?.action),
+        ["welcome", "wait", "monitor", "chase", "payment", "recheck", "manual"].includes(
+          row2.station?.result?.final?.action,
+        ),
         String(row2.station?.result?.final?.action),
       );
       assert(

@@ -48,4 +48,4 @@ const { advice, reviews, changes, receipts, counters } = agent.inspect();
 - O5 视频会话每秒一个 Unit，每个 Unit 恰好一帧，不作常态巡查。六项 Skill 均由席间内部执行。演练无需 O5、设备绑定、账号、密钥、网络或板端模型。未改动原云接口，后续可用模型须另核授权与实际清单。
 - 仅预留经私有店长鉴权的本地 HTTP JSON POST 或 Streamable HTTP MCP 脱敏查询。将来仅显式允许 query_advice，MCP 的 tools 禁止省略，后台委派和工具的 background 均关闭。只返回临时桌位引用、建议枚举和剩余有效秒数。禁止暴露 inspect 全量结果、ack、写入、图像和原始证据。当前不注册工具或启动服务。
 
-在仓库根目录运行 node --test shift/phase1/agent/*.test.mjs。测试只验证合成输入下的判断和调用边界。实板取帧、close、busy 占用/释放/冲突拒绝和无密钥 fail-closed 已实测；O5/预装应用互斥、持续温升与功耗、网络恢复、MAP 授权和配置个人 Key 后的真实识别效果仍待另验。
+在仓库根目录运行 node --test shift/phase1/agent/*.test.mjs。测试只验证合成输入下的判断和调用边界。实板取帧、close、busy 占用/释放/冲突拒绝、无密钥 fail-closed 以及配置个人 Key 后的真实云端视觉+决策闭环已实测；O5/预装应用互斥、持续温升与功耗、网络恢复、MAP 授权仍待另验。
