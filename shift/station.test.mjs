@@ -263,3 +263,65 @@ test("缺字段、越权、未核款不能开单关单，限制复查间隔", ()
     180,
   );
 });
+test("实机适配器经 authorize 进入 station，不依赖历史样本哈希，未授权仍拒绝", async () => {
+  let now = Date.now();
+  let checks = 0;
+  const rect = [0.065, 0.51, 0.305, 0.32];
+  const live = {
+    capture: async (meta) => ({
+      ...meta,
+      at: now,
+      seq: 1,
+      digest: "live-frame-sha",
+      jpeg: Buffer.from("live-jpeg"),
+      source: "maixcam2",
+    }),
+    authorize: async (frame) => {
+      checks++;
+      assert.equal(frame.id, "T03");
+      assert.equal(frame.rect.join(","), rect.join(","));
+      return {
+        allowed: true,
+        source: "maixcam2",
+        sample: { id: "maixcam2-T03", sha: frame.digest, rect: frame.rect },
+      };
+    },
+    vision: async (sample) => {
+      assert.equal(sample.sha, "live-frame-sha");
+      assert.equal(sample.id, "maixcam2-T03");
+      return { raw: JSON.stringify({ clear: true, occupied: true, dirty: true }) };
+    },
+    decide: async () => ({
+      model: "stub",
+      raw: JSON.stringify({ action: "monitor", reason: "实时帧已授权", after: 30 }),
+    }),
+  };
+  const app = floor(":memory:", "replay", undefined, () => now, live);
+  try {
+    const base = app.view().tables.find((row) => row.id === "T03");
+    app.act({ id: "T03", type: "calibrate", revision: base.revision, rect });
+    const saved = await app.station.camera("T03");
+    assert.equal(checks, 1);
+    assert.equal(saved.status, "ready");
+    assert.equal(saved.source, "maixcam2");
+    assert.equal(saved.result.final.dispatch, false);
+    const row = app.view().tables.find((item) => item.id === "T03");
+    assert.equal(row.station.status, "ready");
+  } finally {
+    await app.close();
+  }
+  const refused = floor(":memory:", "replay", undefined, () => now, {
+    ...live,
+    capture: async (meta) => ({ ...meta, at: now, seq: 1, digest: "x", jpeg: Buffer.from("x") }),
+    authorize: async () => ({ allowed: false, reason: "只允许已授权生成选区" }),
+  });
+  try {
+    const base = refused.view().tables.find((row) => row.id === "T03");
+    refused.act({ id: "T03", type: "calibrate", revision: base.revision, rect });
+    await assert.rejects(refused.station.camera("T03"), /授权/);
+    const row = refused.view().tables.find((item) => item.id === "T03");
+    assert.equal(row.station?.status ?? null, null);
+  } finally {
+    await refused.close();
+  }
+});

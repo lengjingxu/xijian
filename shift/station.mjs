@@ -19,6 +19,7 @@ export function registerStation({
   apply,
   decide = consult,
   key = process.env.MODELBEST_API_KEY,
+  authorize,
 }) {
   db.exec("CREATE TABLE IF NOT EXISTS station(id TEXT PRIMARY KEY,body TEXT)");
   const read = (id) =>
@@ -214,7 +215,9 @@ export function registerStation({
         id,
         visit,
         rect: row.rect,
-        allowedCrop: samples.find((item) => item.id === "hall-" + id)?.rect,
+        allowedCrop: authorize
+          ? null
+          : samples.find((item) => item.id === "hall-" + id)?.rect,
         regionVersion: stamp(row),
         after: prior?.at || 0,
       });
@@ -226,10 +229,33 @@ export function registerStation({
       )
         return;
       if (frame.seq <= prior?.seq || frame.at <= prior?.at) throw Error("旧帧");
+      if (frame.regionVersion !== stamp(row)) throw Error("标定已更新");
+      if (authorize) {
+        // 实机帧没有历史生成样本的哈希；由调用方按绑定设备/区域/白名单逐帧授权。
+        const check = await authorize({
+          ...frame,
+          id,
+          visit,
+          regionVersion: frame.regionVersion,
+        });
+        if (!check || check.allowed !== true)
+          throw Error(check?.reason || "只允许已授权生成选区");
+        const sample = {
+          id: check.sample?.id || "maixcam2-" + id,
+          sha: frame.digest,
+          rect: frame.rect,
+          jpeg: frame.jpeg,
+          ...(check.sample || {}),
+        };
+        const reply = await (host.vision || recognize)(sample, key);
+        return await capture(
+          { ...frame, source: check.source || "maixcam2" },
+          async () => observation({ ...reply, facts: parse(reply.raw) }),
+        );
+      }
       const sample = samples.find(
         (item) => item.id === "hall-" + id && item.sha === frame.digest,
       );
-      if (frame.regionVersion !== stamp(row)) throw Error("标定已更新");
       if (
         !sample ||
         !frame.jpeg ||

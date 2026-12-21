@@ -20,7 +20,7 @@
 
 默认是独立模拟订单账本。前厅生成图仅供定位，点本桌样本可查未绑定历史推理。密钥配置后，点「结合本桌复评」明确发起一次模拟关联，读取当前 SQLite 桌次、状态变化时间、接待、待办、待上/已上、催菜、付款核验与前厅对应选区的已保存观察。只传去标识化摘要，不发菜名、订单号、身份或顾客图像。45 秒内业务更新会让旧判断失效并按新状态复评；这是静态样本与变化账本的测试，不是实时门店采集。未关联订单为 null；点「核实未点单」后才为 none。语音和业务提醒按已登记的计时事项工作，不向外部派单。
 
-模型决策不能直接关单、自动扣款或翻台。没有本桌次新帧时，登记离席会保留人工核对，不能拿前厅历史图代替验收。原有测试夹具仅供回归，不在默认模式启用。运行中禁止将真实影像接入云端。模拟订单可在复盘页导出，数据库和临时响应位于 shift/data，不随包分发。
+模型决策不能直接关单、自动扣款或翻台。没有本桌次新帧时，登记离席会保留人工核对，不能拿前厅历史图代替验收。原有测试夹具仅供回归，不在默认模式启用。默认模拟运行不将真实影像接入云端；实机联调脚本的云端视觉仅在显式配置密钥时发送当前裁剪帧。模拟订单可在复盘页导出，数据库和临时响应位于 shift/data，不随包分发。
 
 ## 实测与复验
 
@@ -31,6 +31,8 @@
 
 ## 松果 CAM 适配边界
 
-端侧 Host 用 store.context 定时器调 camera.fresh，向适配器请求桌号、桌次、选区、版本、上一帧时刻。适配器须提供新帧序号、拍摄时间、裁剪 JPEG 和摘要。当前仅接纳前厅生成样本对应的精确裁剪及哈希，实际摄像头仅本地扫码和定位。screen.inspect 读当前建议，screen.confirm 核对版本、桌次和权限，接受接待、催菜、回座、人工核对、复拍请求等，禁止直接关单。端侧单路串行、每桌至少间隔五秒取帧、全局三秒限频、相同摘要未到期不重复调用；超时、重复、乱序、业务更新前的迟到判断不得覆盖新状态。SQLite 只保留复查游标和结构化记录，断线退避最长五分钟，重启后要求新采集。没有设备适配器时不会伪造重连画面。
+端侧 Host 用 store.context 定时器调 camera.fresh，向适配器请求桌号、桌次、选区、版本、上一帧时刻。适配器须提供新帧序号、拍摄时间、裁剪 JPEG 和摘要。默认离线模拟仅接纳前厅生成样本对应的精确裁剪及哈希；实机适配器经 authorize 按设备、桌号白名单、帧哈希、相机已释放和忙碌标记已清除逐帧授权，不依赖历史样本哈希。screen.inspect 读当前建议，screen.confirm 核对版本、桌次和权限，接受接待、催菜、回座、人工核对、复拍请求等，禁止直接关单。端侧单路串行、每桌至少间隔五秒取帧、全局三秒限频、相同摘要未到期不重复调用；超时、重复、乱序、业务更新前的迟到判断不得覆盖新状态。SQLite 只保留复查游标和结构化记录，断线退避最长五分钟，重启后要求新采集。没有设备适配器时不会伪造重连画面。
 
-旧版参考 https://openbmb.cn/docs/hardware/pineacam/introduction 和 https://openbmb.cn/docs/community/minicpm-spark-program-hardware 。这是在 Mac 上测试的工具契约，尚未验证官方 SDK 签名、固件、屏幕、板端 Node/SQLite/FFmpeg 可用性、持续功耗或实际时延。板端宜使用原生采集与裁剪，内存不足时以兼容的轻量宿主替换 Mac 参考实现。未完成真实门店同桌全流程试点。
+MaixCAM2 已接入实板（2026-12-21 盘点：hostname maixcam2-943c，镜像 maixcam2-2026-11-20-maixpy-v4.12.6，MaixPy 4.12.6，Python 3.13.2；板端无 Node/ffprobe，有 python3/ffmpeg/curl；屏幕 640×480）。实机采集走板端原生 MaixPy 单帧：`shift/device/maixcam2.mjs` 经 SSH 在 `/tmp/xijian-maixcam2/capture.py` 运行 `shift/device/maixcam2_capture.py`，按手册以 O_EXCL 创建 `/maixapp/modelbest/run/busy`（只删自己 PID 的标记，已有标记则拒绝且不删），相机等待 AE 稳定后抓帧、to_jpeg、close，再于 finally 确认释放并删除标记；校验板上 sha256 与返回 JPEG 一致后交给 Mac 侧 FFmpeg 裁剪。未改动 `/maixapp/modelbest` 预装目录，未调用预装应用。真实帧只有环境变量 `MODELBEST_API_KEY` 存在时才发往 MAP 视觉接口；无密钥时不发图，`station` 按设计落 offline，不伪造结果。复验：`node shift/device/maixcam2-e2e.mjs --table T03`（可加 `--reopen` 复测 close 后重开，`--local-vlm` 在板端跑 SmolVLM-256M 仅作英文能力证据），单测 `node --test shift/device/maixcam2.test.mjs`。
+
+旧版参考 https://openbmb.cn/docs/hardware/pineacam/introduction 和 https://openbmb.cn/docs/community/minicpm-spark-program-hardware 。实板已验证 640×480 取帧、busy 占用/释放/冲突拒绝、close 后重开、按登记选区裁剪并走 authorize 进入 station.camera，以及无密钥时 fail-closed。仍待独立验证：O5/预装应用同时占用时的互斥与异常释放、自动上传与遥测审计、权限撤销、帧龄和时钟回拨、持续功耗与温升、网络恢复、MAP 授权、板端原生裁剪（当前裁剪在 Mac 侧 FFmpeg）及真实门店同桌全流程试点；实时视觉与行动建议闭环需配置密钥后复验。

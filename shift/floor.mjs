@@ -239,6 +239,7 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
     snapshot: view,
     apply: execute,
     decide: adapter.decide,
+    authorize: adapter.authorize,
     host: {
       tool: (name, fn) => (tools[name] = fn),
       skill: (name, skill) => (skills[name] = skill),

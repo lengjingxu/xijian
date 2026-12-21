@@ -37,10 +37,10 @@
 
 ## 松果 CAM 边界
 
-依据 [pineacam-docs 固定版本](https://github.com/TheNight-Watch/pineacam-docs/tree/5b67be6f38e606c253e3eb0c7772053de76e658e) 的 AGENTS、README 和 docs/01–04。以下均为手册约定和设计取舍，仅本机模拟已实施。
+依据 [pineacam-docs 固定版本](https://github.com/TheNight-Watch/pineacam-docs/tree/5b67be6f38e606c253e3eb0c7772053de76e658e) 的 AGENTS、README 和 docs/01–04。默认离线模拟不变；MaixCAM2 实板原生取帧适配器已实施并在实机联调（2026-12-21）。
 
-- 目标是 MaixCAM2、AX630C、Ubuntu 22.04 和 MaixPy 4.12.6。实际镜像与 API 待盘点。系统和预装应用受 OTA 管理，独立应用另行打包。相机、麦克风、扬声器各自独占。使用相机、麦克风或模型会话时按手册维护 /maixapp/modelbest/run/busy，异常也须释放。拍摄后完全 close 再请求模型，防止 AX_POOL 错误。Mac 只模拟占用、释放和无图运转，不写板端文件。
+- 目标是 MaixCAM2、AX630C、Ubuntu 22.04 和 MaixPy 4.12.6。实板已盘点：hostname maixcam2-943c，镜像 maixcam2-2026-11-20-maixpy-v4.12.6，MaixPy 4.12.6，Python 3.13.2，屏幕 640×480；板端无 Node/ffprobe，有 python3/ffmpeg/curl。系统和预装应用受 OTA 管理，独立应用另行打包。相机、麦克风、扬声器各自独占。使用相机、麦克风或模型会话时按手册维护 /maixapp/modelbest/run/busy，异常也须释放。拍摄后完全 close 再请求模型，防止 AX_POOL 错误。实板采集适配器（shift/device/maixcam2.mjs + 板端 maixcam2_capture.py）经 SSH 原生取 640×480 单帧：O_EXCL 申请 busy（已有标记拒绝且不删）、等 AE 稳定、to_jpeg、close、finally 释放 busy，校验板上 sha256 后由 Mac 侧 FFmpeg 裁剪，再经 authorize 进入 station.camera；未改动 /maixapp/modelbest 预装目录。实板验证了取帧、busy 冲突、close 后重开和无密钥 fail-closed；仍未验证 O5/预装应用同时占用时的互斥。
 - 常态按区域在本地判变化。稳定、越界、隐私不明、遮挡、过期或撤权时不发图。未来仅在允许且必要时调用视觉。实时 O5 每秒一个 Unit，视频模式每个 Unit 恰好一帧，静音仍要发音频，不用于常态巡查。O5 视频交互必须与自主采集互斥。
-- 扫码设备凭证仅用于预装应用和 O5 前台。自写应用直连 MAP 另需个人 Key，后台委派另配且默认关闭。旧版保留 MiniCPM-V-4.7-35B-A3B 和 MiniCPM5-15B-A2.5B 的历史接口与合成样本，后者并非此手册列出的文本型号，实际可用性须另核。未联网查询模型，本期两者均不调用。
+- 扫码设备凭证仅用于预装应用和 O5 前台。自写应用直连 MAP 另需个人 Key，后台委派另配且默认关闭。实机联调只在环境变量 MODELBEST_API_KEY 存在时发送当前裁剪帧；未配置时不发图，station 按设计转 offline（已实测）。旧版保留 MiniCPM-V-4.7-35B-A3B 和 MiniCPM5-15B-A2.5B 的历史接口与合成样本，后者并非此手册列出的文本型号，实际可用性须另核。实机联调未联网查询云模型。
 - 后期如经批准，可将脱敏摘要只读查询经本地 HTTP JSON POST 或 Streamable HTTP MCP 提供给 O5。显式限定工具白名单，禁止省略 MCP tools，关闭 background。不得开放回执、业务操作、时钟、原图、完整账本。O5 对话 SQLite 不作桌次依据。当前未注册工具，未启动 O5、后台委派或语音。
-- 实板盘点、自动上传与遥测审计、权限撤销、互斥与异常释放、帧龄和时钟回拨、内存与温升、持续功耗、触屏私密性、网络恢复和 MAP 授权均待独立验证。未绑定设备、接入 POS、拍摄或录制演示。
+- 已实测：MaixCAM2 实板盘点、板端原生取帧（640×480、AE 稳定、sha256 一致）、close 后重开、busy 占用/释放与冲突拒绝、按登记选区裁剪、authorize 进入 station.camera、无密钥 fail-closed。仍待独立验证：O5/预装应用同时占用的互斥、自动上传与遥测审计、权限撤销、异常中断后的 busy 清理、帧龄和时钟回拨、持续功耗与温升、触屏私密性、网络恢复、MAP 授权，以及配置个人 Key 后的真实云端视觉与业务建议闭环。板端无 Node，当前裁剪与 station 宿主在 Mac 侧。未绑定设备、接入 POS、拍摄演示。

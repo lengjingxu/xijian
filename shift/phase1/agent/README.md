@@ -42,10 +42,10 @@ const { advice, reviews, changes, receipts, counters } = agent.inspect();
 
 ## 松果 CAM 对接边界
 
-依据 TheNight-Watch/pineacam-docs 的 5b67be6f38e606c253e3eb0c7772053de76e658e 版 AGENTS、README 与 docs/01–04。以下是手册约定与席间对接要求，未实板验证。
+依据 TheNight-Watch/pineacam-docs 的 5b67be6f38e606c253e3eb0c7772053de76e658e 版 AGENTS、README 与 docs/01–04。以下是手册约定与席间对接要求；MaixCAM2 实板原生取帧与授权入口已按仓库 `shift/device` 实施并实机联调（2026-12-21），默认离线模拟不变。
 
-- 摄像头同一时刻仅一个程序持有。将来采集适配器须在异常路径也完成 close()，确认释放后才能交付选区并请求模型。相机或模型会话期间按手册维护运行忙标记，禁止与 O5 或预装应用抢占设备。离线帧默认为已释放的合成值，busy 或 closed=false 模拟占用，缺帧传空数组。不可见时不推断离席、清台，恢复重新首采并复核授权和占桌段。业务时钟独立，静止到期仅留待核。
+- 摄像头同一时刻仅一个程序持有。实板采集适配器在异常路径也完成 close() 并释放自己 PID 的 busy 标记，确认释放后才能交付选区并请求模型；已有 busy 标记时拒绝并不删除。相机或模型会话期间按手册维护 `/maixapp/modelbest/run/busy`，不抢占 O5 或预装应用。离线帧默认为已释放的合成值，busy 或 closed=false 模拟占用，缺帧传空数组。实机帧经 authorize 按桌号白名单、帧哈希、相机已释放和 busy 已清除逐帧授权，不依赖历史样本哈希。不可见时不推断离席、清台，恢复重新首采并复核授权和占桌段。业务时钟独立，静止到期仅留待核。
 - O5 视频会话每秒一个 Unit，每个 Unit 恰好一帧，不作常态巡查。六项 Skill 均由席间内部执行。演练无需 O5、设备绑定、账号、密钥、网络或板端模型。未改动原云接口，后续可用模型须另核授权与实际清单。
 - 仅预留经私有店长鉴权的本地 HTTP JSON POST 或 Streamable HTTP MCP 脱敏查询。将来仅显式允许 query_advice，MCP 的 tools 禁止省略，后台委派和工具的 background 均关闭。只返回临时桌位引用、建议枚举和剩余有效秒数。禁止暴露 inspect 全量结果、ack、写入、图像和原始证据。当前不注册工具或启动服务。
 
-在仓库根目录运行 node --test shift/phase1/agent/*.test.mjs。测试只验证合成输入下的判断和调用边界，真实资源释放、权限、计时精度和识别效果待实板另验。
+在仓库根目录运行 node --test shift/phase1/agent/*.test.mjs。测试只验证合成输入下的判断和调用边界。实板取帧、close、busy 占用/释放/冲突拒绝和无密钥 fail-closed 已实测；O5/预装应用互斥、持续温升与功耗、网络恢复、MAP 授权和配置个人 Key 后的真实识别效果仍待另验。
