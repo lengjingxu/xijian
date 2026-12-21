@@ -526,7 +526,9 @@ function App() {
                 ? "核验模式"
                 : state.fixture
                   ? "测试夹具"
-                  : "业务记录"}
+                  : state.mode === "live"
+                    ? "实机 CAM"
+                    : "业务记录"}
             </span>{" "}
             <Button
               variant="ghost"
@@ -554,7 +556,9 @@ function App() {
               <div>
                 <small>
                   前厅　/　
-                  {state.mode === "cloud"
+                  {state.mode === "live"
+                    ? "实机取帧 · 松果 CAM"
+                    : state.mode === "cloud"
                     ? "业务记录 · 不推断历史画面"
                     : state.fixture
                       ? "测试夹具 · 30 倍时钟"
@@ -687,11 +691,21 @@ function App() {
                     查看 {id} 前厅样本实测 <ArrowUpRight size={14} />
                   </button>
                 )}
-                {!state.fixture && (
+                {!state.fixture && state.mode !== "live" && (
                   <DeskAdvice
                     table={table}
                     online={state.agentOnline}
                     notify={notify}
+                  />
+                )}
+                {!state.fixture && state.mode === "live" && (
+                  <DeskAdvice
+                    table={table}
+                    online={state.agentOnline}
+                    notify={notify}
+                    live
+                    camera={state.camera}
+                    sync={sync}
                   />
                 )}
                 <div className={"state " + (first?.urgent ? "hot" : "")}>

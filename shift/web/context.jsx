@@ -103,7 +103,7 @@ export function Contrast({ experiments }) {
     </section>
   );
 }
-export function DeskAdvice({ table, online, notify }) {
+export function DeskAdvice({ table, online, notify, live, camera, sync }) {
   const [busy, set] = useState(false),
     job = table.station;
   async function assess() {
@@ -138,20 +138,84 @@ export function DeskAdvice({ table, online, notify }) {
       set(false);
     }
   }
+  async function refresh() {
+    set(true);
+    try {
+      const response = await fetch("/live/refresh/" + table.id, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const answer = await response.json();
+      if (response.ok && answer && answer.now >= 0) sync(answer);
+      notify(
+        !response.ok
+          ? answer?.error || "取帧失败"
+          : answer?.status === "limited"
+          ? "取帧过快，稍后再试"
+          : answer?.status === "unsupported"
+            ? "当前模式不取帧"
+            : "已触发取帧",
+      );
+    } catch {
+      notify("连接中断");
+    } finally {
+      set(false);
+    }
+  }
   return (
     <section className="desk-agent">
       <div className="line">
         <strong>本桌 Agent</strong>
-        {online && (
+        {live ? (
+          <button disabled={busy} onClick={refresh}>
+            {busy ? "取帧中…" : "立即取帧 / 复评"}
+          </button>
+        ) : online && (
           <button disabled={busy} onClick={assess}>
             {busy ? "复评中…" : "结合本桌复评"}
           </button>
         )}
       </div>
+      {live && camera?.tables?.[table.id] && (
+        <div className="live-frame">
+          <img
+            alt={table.id + " 实机取帧"}
+            src={"/live/frame/" + table.id + "?v=" + camera.tables[table.id].digest.slice(0, 12)}
+          />
+          <div>
+            <small>
+              {camera.tables[table.id].at
+                ? new Date(camera.tables[table.id].at).toTimeString().slice(0, 8)
+                : "—"}{" "}
+              · {live.label || "MaixCAM2"}
+              {camera.tables[table.id].temperature_c != null
+                ? " · " + camera.tables[table.id].temperature_c.toFixed(1) + "°C"
+                : ""}
+            </small>
+            <small>
+              {camera.tables[table.id].vision
+                ? (camera.tables[table.id].vision.model || "视觉") +
+                  (camera.tables[table.id].vision.ms
+                    ? " · " + camera.tables[table.id].vision.ms + " ms"
+                    : "") +
+                  (camera.tables[table.id].vision.facts?.evidence
+                    ? " · " + camera.tables[table.id].vision.facts.evidence
+                    : "")
+                : "等待视觉观察"}
+            </small>
+          </div>
+        </div>
+      )}
       {job?.result ? (
         <>
           <small>
-            {job.static ? "前厅生成图 · 模拟关联" : "授权采集样本"} · 云端决策
+            {live
+              ? "实机采集 · 实时云端"
+              : job.static
+                ? "前厅生成图 · 模拟关联"
+                : "授权采集样本"}{" "}
+            · 云端决策
           </small>
           <p>
             {job.result.input.facts.seated === null
@@ -171,11 +235,12 @@ export function DeskAdvice({ table, online, notify }) {
       ) : (
         <small>
           {{
+            ...(live ? { idle: "尚未取帧 · 点「立即取帧 / 复评」开始" } : {}),
             refresh: "席位或订单已更新 · 等待新帧",
             offline: "暂时离线 · 等待重新取帧",
             running: "正在复评",
             duplicate: "未取得新帧",
-          }[job?.status] || "未绑定本桌次新画面"}
+          }[job?.status] || (live ? "尚未取帧 · 点「立即取帧 / 复评」开始" : "未绑定本桌次新画面")}
         </small>
       )}
     </section>

@@ -143,6 +143,21 @@ def grab_settled(cam, settle: float = AE_SETTLE_S, timeout: float = CAPTURE_TIME
     return img, frames, round(time.monotonic() - started, 3)
 
 
+def pool_reset():
+    """vi init 失败后释放残留的媒体池，再重试一次打开相机（尽力而为，不保证 vendor 支持）。"""
+    try:
+        from maix import comm
+
+        comm.send_req_resp(
+            comm.CommBase.MSG_CUSTOM,
+            {"cmd": "reset_pool", "params": {}},
+            timeout=1000,
+        )
+    except Exception:
+        return False
+    return True
+
+
 def capture_once(width: int, height: int, quality: int, reopen_check: bool) -> tuple[bytes, dict]:
     cam = None
     closed = False
@@ -150,7 +165,15 @@ def capture_once(width: int, height: int, quality: int, reopen_check: bool) -> t
     settle_s = None
     reopened_closed = None
     try:
-        cam = open_camera(width, height)
+        try:
+            cam = open_camera(width, height)
+        except Exception as first:
+            pool_reset()
+            time.sleep(0.3)
+            try:
+                cam = open_camera(width, height)
+            except Exception:
+                raise first from None
         img, frames, settle_s = grab_settled(cam)
         captured_at_ms = int(time.time() * 1000)
         jpg = img.to_jpeg(quality)

@@ -44,6 +44,19 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
       .run(JSON.stringify(state));
   if (!db.prepare("SELECT id FROM orders").get())
     save(initial(mode === "replay", clock()));
+  if (mode === "live" && adapter.regions) {
+    for (const [id, rect] of Object.entries(adapter.regions)) {
+      const exists = db.prepare("SELECT id FROM regions WHERE id=?").get(id);
+      if (!exists)
+        manager.event({
+          id,
+          type: "calibrate",
+          eventId: randomUUID(),
+          at: clock(),
+          rect,
+        });
+    }
+  }
   const load = () =>
     JSON.parse(db.prepare("SELECT body FROM orders").get().body);
   function project(state) {
@@ -239,6 +252,7 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
     snapshot: view,
     apply: execute,
     decide: adapter.decide,
+    key: adapter.key,
     authorize: adapter.authorize,
     host: {
       tool: (name, fn) => (tools[name] = fn),
@@ -270,6 +284,8 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
   return {
     view: dashboard,
     station,
+    live: adapter.live || null,
+    refresh: (id) => station.refresh(id),
     image: (request) => {
       const id = request.split("/")[2];
       if (

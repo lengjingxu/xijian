@@ -9,6 +9,9 @@ if ! node -e 'process.exit(parseInt(process.versions.node)<24?1:0)' || ! ffmpeg 
 fi
 export PORT="${PORT:-5181}"
 export SHIFT_MODE="${SHIFT_MODE:-replay}"
+if [[ "$SHIFT_MODE" == "live" && -z "${MODELBEST_API_KEY:-}" && -f "$HOME/.config/xijian/env.sh" ]]; then
+  source "$HOME/.config/xijian/env.sh"
+fi
 url="http://127.0.0.1:$PORT"
 ready(){ /usr/bin/curl --max-time 1 -fs "$url/health" | /usr/bin/grep -Fq "\"product\":\"shift-vision\",\"mode\":\"$SHIFT_MODE\""; }
 launch_shift_browser(){ echo "${url}　$SHIFT_MODE"; if [[ "${SHIFT_HEADLESS:-0}" != 1 ]]; then /usr/bin/open "$url"; fi; }

@@ -10,6 +10,8 @@
 
 本地验收候选版，未替换 v1.0.0。解压后在 Apple 芯片 Mac（macOS 13.5+）双击「启动席间.command」，浏览器打开 http://127.0.0.1:5181/ 。端口与旧版隔离。保留终端，停止时按 Ctrl+C。未做 Apple 公证。源码不带二进制，验收包包含 Node 24.13.0 和裁图用 FFmpeg 7.1.3。
 
+默认双击以离线模拟（`replay`）启动；接松果 CAM 实机时在终端运行 `SHIFT_MODE=live zsh ./启动席间.command`（见下方「实机模式」）。
+
 ## 三个核对点
 
 1. 默认「画面核验」对照原图、标框、模型实际收到的 JPEG、模型观察、近期席位、订单摘要、Agent 建议和端侧结果。点图放大，展开「原始响应」可查提示词、原始文本、请求 SHA、发图 SHA、模型和耗时。离线打开采用已保存的真实 API 响应，不产生调用费用。新请求失败不会回填另一帧。
@@ -34,5 +36,24 @@
 端侧 Host 用 store.context 定时器调 camera.fresh，向适配器请求桌号、桌次、选区、版本、上一帧时刻。适配器须提供新帧序号、拍摄时间、裁剪 JPEG 和摘要。默认离线模拟仅接纳前厅生成样本对应的精确裁剪及哈希；实机适配器经 authorize 按设备、桌号白名单、帧哈希、相机已释放和忙碌标记已清除逐帧授权，不依赖历史样本哈希。screen.inspect 读当前建议，screen.confirm 核对版本、桌次和权限，接受接待、催菜、回座、人工核对、复拍请求等，禁止直接关单。端侧单路串行、每桌至少间隔五秒取帧、全局三秒限频、相同摘要未到期不重复调用；超时、重复、乱序、业务更新前的迟到判断不得覆盖新状态。SQLite 只保留复查游标和结构化记录，断线退避最长五分钟，重启后要求新采集。没有设备适配器时不会伪造重连画面。
 
 MaixCAM2 已接入实板（2026-12-21 盘点：hostname maixcam2-943c，镜像 maixcam2-2026-11-20-maixpy-v4.12.6，MaixPy 4.12.6，Python 3.13.2；板端无 Node/ffprobe，有 python3/ffmpeg/curl；屏幕 640×480）。实机采集走板端原生 MaixPy 单帧：`shift/device/maixcam2.mjs` 经 SSH 在 `/tmp/xijian-maixcam2/capture.py` 运行 `shift/device/maixcam2_capture.py`，按手册以 O_EXCL 创建 `/maixapp/modelbest/run/busy`（只删自己 PID 的标记，已有标记则拒绝且不删），相机等待 AE 稳定后抓帧、to_jpeg、close，再于 finally 确认释放并删除标记；校验板上 sha256 与返回 JPEG 一致后交给 Mac 侧 FFmpeg 裁剪。未改动 `/maixapp/modelbest` 预装目录，未调用预装应用。真实帧只有环境变量 `MODELBEST_API_KEY` 存在时才发往 MAP 视觉接口；无密钥时不发图，`station` 按设计落 offline，不伪造结果。复验：`node shift/device/maixcam2-e2e.mjs --table T03`（可加 `--reopen` 复测 close 后重开，`--local-vlm` 在板端跑 SmolVLM-256M 仅作英文能力证据），单测 `node --test shift/device/maixcam2.test.mjs`。
+
+### 实机模式（主服务接入 MaixCAM2）
+
+主服务和界面已接入实机模式，默认仍是离线模拟 `replay`，不改变历史测试与模拟演示。实机模式入口：
+
+```sh
+cd shift
+source ~/.config/xijian/env.sh   # 仅当前终端；含 MODELBEST_API_KEY，不入库、不打印
+SHIFT_MODE=live node server.mjs  # 默认 http://127.0.0.1:5167/
+# 或在仓库根目录：SHIFT_MODE=live zsh ./启动席间.command  # 默认 http://127.0.0.1:5181/
+```
+
+`SHIFT_MODE=live` 时，`shift/server.mjs` 用 `shift/device/live-service.mjs` 包装 `createMaixcam2Adapter`：`host.capture/authorize/vision/decide` 全部接真实板子与真实云端（视觉 `MiniCPM-V-4.7-35B-A3B`，决策 `MiniCPM5-15B-A2.5B` 经既有 consult），桌区选区取自 `hall-T01..T08` 样本并自动写入 calibrate。`GET /api` 的 `camera` 返回板子地址、是否配了 Key、每桌最近帧摘要/时间/裁剪框/温度/视觉观察，不返回密钥或 JPEG 字节；`GET /live/frame/T0x` 只在同一来源下返回最近一帧裁剪图。`POST /live/refresh/T0x`（同源 + JSON）触发「立即取帧 / 复评」，仍受 station 3 秒防抖与单路串行限制，失败或板子 busy 时落 offline/退避，不伪造结果。安全边界不变：服务仅监听 `127.0.0.1`；无 Key 时视觉不发图（fail-closed）；只发送授权选区裁剪图；原始帧与报告只写入已忽略的 `shift/data/`；不打印、不持久化密钥。板端 launcher/预装应用可能占用媒体池导致首次 `vi init failed`，采集脚本在首次失败后会尽力 `pool_reset` 并重试一次，仍失败才上报；未调用或修改任何预装应用。
+
+界面：打开 `http://127.0.0.1:5181/`（或 5167）→「值班台」→ 选 T01–T08（默认 T03）→ 右侧「本桌 Agent」显示实机帧图、时间、MaixCAM2、温度、视觉模型与证据、云端决策及端侧 protect 后的建议（如「人工核对 / 30 秒后建议复查」），顶部显示「实机 CAM」，可点「立即取帧 / 复评」；不点时也会按 station 复查间隔自动再次取帧并刷新建议。离线只用默认 `SHIFT_MODE=replay` 启动即可。
+
+实机验收入口：`cd shift && source ~/.config/xijian/env.sh && node device/live-verify.mjs --table T03`（默认端口 5183）。脚本启动 live 主服务，触发一次真实取帧→授权→裁剪→视觉→决策→protect→ready，校验 `/live/frame/T03` 与 state 摘要一致，用本机 Chrome 打开界面检查帧图、建议、限频提示、1440/390/320 无横向溢出、约 35 秒内自动第二轮取帧到 ready，并把报告、裁剪图与截图写入 `shift/data/maixcam2-live/<时间戳>/`（仅本机）。单测：`cd shift && node --test device/maixcam2.test.mjs device/live-service.test.mjs`。
+
+实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。验证帧仅含桌面/床铺等无顾客场景，不保存或展示顾客人脸。受限项见下方边界说明。
 
 旧版参考 https://openbmb.cn/docs/hardware/pineacam/introduction 和 https://openbmb.cn/docs/community/minicpm-spark-program-hardware 。实板已验证 640×480 取帧、busy 占用/释放/冲突拒绝、close 后重开、按登记选区裁剪并走 authorize 进入 station.camera，以及无密钥时 fail-closed。配置个人 MODELBEST_API_KEY 后，同一条 e2e 已跑通真实云端闭环（MiniCPM-V-4.7-35B-A3B 视觉 + MiniCPM5-15B-A2.5B 决策，station 到达 ready，端侧按证据收敛、不自动派单）。仍待独立验证：O5/预装应用同时占用时的互斥与异常释放、自动上传与遥测审计、权限撤销、帧龄和时钟回拨、持续功耗与温升、网络恢复、MAP 授权、板端原生裁剪（当前裁剪在 Mac 侧 FFmpeg）及真实门店同桌全流程试点。

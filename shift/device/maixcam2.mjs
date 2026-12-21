@@ -360,7 +360,8 @@ export function createMaixcam2Adapter({
       const crop = rectToPixels(request.rect, frame.width, frame.height);
       const jpeg = await cropJpeg(frame.jpeg, crop);
       const digest = hash(jpeg);
-      seq++;
+      // 用宿主墙钟毫秒起步并保持严格递增，避免服务重启后旧游标把新帧误判为旧帧。
+      seq = Math.max(seq + 1, Date.now());
       // station 用注入的宿主时钟判定帧龄；采集完成时取宿主时钟回填，板载时间单独留档。
       const at = Math.max(lastAt + 1, Math.min(clock() - 1, received));
       lastAt = at;

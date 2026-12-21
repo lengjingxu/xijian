@@ -89,7 +89,7 @@ export function registerStation({
         save({ ...job, status: "refresh", result: null, next: clock() });
     }
   }
-  async function capture(frame, observe) {
+  async function capture(frame, observe, { force = false } = {}) {
     const { id, visit, at, seq, digest } = frame,
       now = clock(),
       { row, version, config } = table(id),
@@ -105,8 +105,8 @@ export function registerStation({
       (prev && (seq <= prev.seq || at <= prev.at))
     )
       throw Error("旧桌次、旧画面或乱序");
-    if (pending || now - lastCall < 3000) return { status: "limited" };
-    if (prev?.status === "offline" && now < prev.next)
+    if (pending || (!force && now - lastCall < 3000)) return { status: "limited" };
+    if (!force && prev?.status === "offline" && now < prev.next)
       return { status: "limited" };
     const job = {
       id,
@@ -195,13 +195,14 @@ export function registerStation({
       pending = false;
     }
   }
-  const camera = async (id) => {
+  const camera = async (id, options = {}) => {
+    const force = !!options.force;
     if (
       !host.capture ||
       pending ||
       reading ||
-      clock() - lastCall < 3000 ||
-      clock() < (nextCamera.get(id) || 0)
+      (!force &&
+        (clock() - lastCall < 3000 || clock() < (nextCamera.get(id) || 0)))
     )
       return;
     reading = true;
@@ -210,7 +211,7 @@ export function registerStation({
       const { row, version } = table(id),
         visit = visitOf(row);
       const prior = read(id);
-      if (prior?.status === "offline" && clock() < prior.next) return;
+      if (!force && prior?.status === "offline" && clock() < prior.next) return;
       const frame = await host.capture({
         id,
         visit,
@@ -251,6 +252,7 @@ export function registerStation({
         return await capture(
           { ...frame, source: check.source || "maixcam2" },
           async () => observation({ ...reply, facts: parse(reply.raw) }),
+          { force },
         );
       }
       const sample = samples.find(
@@ -266,7 +268,7 @@ export function registerStation({
       return await capture({ ...frame, source: sample.id }, async () => {
         const reply = await (host.vision || recognize)(sample, key);
         return observation({ ...reply, facts: parse(reply.raw) });
-      });
+      }, { force });
     } catch (error) {
       if (
         [
@@ -294,6 +296,13 @@ export function registerStation({
       reading = false;
     }
   };
+  async function refresh(id) {
+    if (!host.capture) return { status: "unsupported" };
+    if (pending || reading) return { status: "limited" };
+    const prior = read(id);
+    if (prior && clock() - (prior.at || 0) < 3000) return { status: "limited" };
+    return camera(id, { force: true });
+  }
   async function preview(id, expected) {
     const { row } = table(id);
     if (expected !== stamp(row)) throw Error("桌况已更新");
@@ -369,5 +378,5 @@ export function registerStation({
     onTimer: timer,
     tools: ["camera.fresh", "screen.confirm", "screen.inspect"],
   });
-  return { preview, inspect, invalidate, capture, timer, confirm, camera };
+  return { preview, refresh, inspect, invalidate, capture, timer, confirm, camera };
 }
