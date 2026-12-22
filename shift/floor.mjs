@@ -254,6 +254,7 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
     decide: adapter.decide,
     key: adapter.key,
     authorize: adapter.authorize,
+    ingest: adapter.ingest,
     host: {
       tool: (name, fn) => (tools[name] = fn),
       skill: (name, skill) => (skills[name] = skill),
@@ -286,6 +287,7 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
     station,
     live: adapter.live || null,
     refresh: (id) => station.refresh(id),
+    ingestFrame: (frame) => station.ingestFrame(frame),
     image: (request) => {
       const id = request.split("/")[2];
       if (

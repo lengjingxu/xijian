@@ -1,0 +1,15 @@
+# 示例：域名与证书由主人拍板后替换 todo.example.com。
+# 反代只把值班台与 /ingest 暴露给公网；Node 仍只监听 127.0.0.1:5167。
+todo.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:5167 {
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {host}
+	}
+	header {
+		Strict-Transport-Security "max-age=15552000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+	}
+}

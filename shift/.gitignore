@@ -2,3 +2,6 @@ node_modules/
 data/
 *.bak
 .env*
+
+__pycache__/
+*.pyc
