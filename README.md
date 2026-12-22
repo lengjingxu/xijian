@@ -57,3 +57,7 @@ SHIFT_MODE=live node server.mjs  # 默认 http://127.0.0.1:5167/
 实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。验证帧仅含桌面/床铺等无顾客场景，不保存或展示顾客人脸。受限项见下方边界说明。
 
 旧版参考 https://openbmb.cn/docs/hardware/pineacam/introduction 和 https://openbmb.cn/docs/community/minicpm-spark-program-hardware 。实板已验证 640×480 取帧、busy 占用/释放/冲突拒绝、close 后重开、按登记选区裁剪并走 authorize 进入 station.camera，以及无密钥时 fail-closed。配置个人 MODELBEST_API_KEY 后，同一条 e2e 已跑通真实云端闭环（MiniCPM-V-4.7-35B-A3B 视觉 + MiniCPM5-15B-A2.5B 决策，station 到达 ready，端侧按证据收敛、不自动派单）。仍待独立验证：O5/预装应用同时占用时的互斥与异常释放、自动上传与遥测审计、权限撤销、帧龄和时钟回拨、持续功耗与温升、网络恢复、MAP 授权、板端原生裁剪（当前裁剪在 Mac 侧 FFmpeg）及真实门店同桌全流程试点。
+
+## 云端部署与板端主动上传（新）
+
+面向“松果 CAM 主动 HTTPS 推帧、值班台跑云端、不再依赖 Mac Mini / PC 反向 SSH”的方案与最小落地见 [shift/docs/cloud-ingest.md](shift/docs/cloud-ingest.md)。已提供 `SHIFT_MODE=ingest` 的 `/ingest` + device token 鉴权、复用现有 station.capture/vision 的主流程、板端上传器原型（Node 与 Python）和端到端测试；不改现有 5181 服务、不合并 main。部署前需主人拍板云主机/域名/HTTPS/值班台鉴权方式/数据保留期，**不要直接把 5181 裸露到公网**。

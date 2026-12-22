@@ -1,0 +1,33 @@
+[Unit]
+Description=席间云端值班台（含 /ingest 设备上传）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=xijian
+Group=xijian
+WorkingDirectory=/opt/xijian/shift
+EnvironmentFile=/etc/xijian/shift.env
+Environment=NODE_ENV=production
+Environment=SHIFT_MODE=ingest
+Environment=SHIFT_HOST=127.0.0.1
+Environment=PORT=5167
+Environment=SHIFT_PUBLIC_HOST=todo.example.com
+Environment=SHIFT_PUBLIC_URL=https://todo.example.com
+Environment=SHIFT_INGEST_DIR=/var/lib/xijian/ingest
+Environment=STORE_DB=/var/lib/xijian/shift.sqlite
+Environment=SHIFT_INGEST_RETENTION_MS=604800000
+ExecStart=/usr/bin/node server.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/xijian
+UMask=0077
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

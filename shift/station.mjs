@@ -20,6 +20,7 @@ export function registerStation({
   decide = consult,
   key = process.env.MODELBEST_API_KEY,
   authorize,
+  ingest,
 }) {
   db.exec("CREATE TABLE IF NOT EXISTS station(id TEXT PRIMARY KEY,body TEXT)");
   const read = (id) =>
@@ -322,6 +323,27 @@ export function registerStation({
       () => observation(record),
     );
   }
+  async function ingestFrame(frame) {
+    if (!ingest) throw Error("未配置上传接收");
+    return capture(
+      { ...frame, source: "maixcam2" },
+      async () => {
+        return ingest(
+          frame,
+          async ({ jpeg }) => {
+            if (!key) throw Error("MODELBEST_API_KEY 未配置");
+            const reply = await (host.vision || recognize)(
+              { id: "maixcam2-" + frame.id, sha: frame.digest, rect: frame.rect, jpeg },
+              key,
+            );
+            return observation({ ...reply, facts: parse(reply.raw) });
+          },
+          { force: false },
+        );
+      },
+      { force: false },
+    );
+  }
   function confirm(event) {
     const { row } = table(event.id);
     if (
@@ -378,5 +400,5 @@ export function registerStation({
     onTimer: timer,
     tools: ["camera.fresh", "screen.confirm", "screen.inspect"],
   });
-  return { preview, refresh, inspect, invalidate, capture, timer, confirm, camera };
+  return { preview, refresh, inspect, invalidate, capture, timer, confirm, camera, ingestFrame };
 }
