@@ -154,3 +154,110 @@ test("实机模式默认不覆盖已有桌面选区，未授权桌号被拒绝",
   });
   assert.rejects(() => live.capture({ id: "T01", visit: "empty:", regionVersion: "x" }), /桌号未授权/);
 });
+
+test("实机模式：检测与视觉门证据进入 state 和 station facts，失败时 fail-open 不破坏取帧", async () => {
+  let now = Date.now();
+  const detectCalls = [];
+  const live = createLiveService({
+    host: "10.0.0.9",
+    key: "test-key",
+    clock: () => now,
+    adapterFactory: fakeAdapterFactory(),
+    detectRun: async (options) => {
+      detectCalls.push(options);
+      return {
+        detector: "yolo11n",
+        detectMs: 8.4,
+        at: now,
+        objects: [{ label: "person", score: 0.78 }],
+        telemetry: { camera_closed: true, busy_released: true, busy_exists_after: false },
+      };
+    },
+    decodeRun: async () => new Array(448 * 448).fill(128),
+    visionRun: async () => ({
+      responseModel: "MiniCPM-V-4.7-35B-A3B",
+      ms: 400,
+      raw: JSON.stringify({ clear: true, occupied: true, dirty: false }),
+      get facts() {
+        return { clear: true, occupied: true, dirty: false };
+      },
+    }),
+  });
+  const inputs = [];
+  const app = floor(":memory:", "live", undefined, () => now, {
+    capture: live.capture,
+    authorize: live.authorize,
+    vision: live.vision,
+    regions: live.regions,
+    live,
+    key: "test-key",
+    decide: async (input) => {
+      inputs.push(input);
+      return {
+        model: "MiniCPM5-15B-A2.5B",
+        raw: JSON.stringify({ action: "monitor", reason: "画面正常", after: 30 }),
+      };
+    },
+  });
+  try {
+    const saved = await app.refresh("T03");
+    assert.equal(saved.status, "ready");
+    assert.equal(detectCalls.length, 1);
+    assert.equal(detectCalls[0].roi.length, 4);
+    const rowState = app.live.state().tables.T03;
+    assert.equal(rowState.detect.person, true);
+    assert.equal(rowState.detect.tableware, false);
+    assert.equal(rowState.detect.cameraClosed, true);
+    assert.equal(rowState.gate.changed, true);
+    assert.equal(rowState.gate.forced, true);
+    assert.equal(inputs[0].facts.yolo.person, true);
+    assert.equal(inputs[0].facts.yolo.detectMs, 8.4);
+    assert.equal(inputs[0].facts.gate.forced, true);
+    assert.equal(saved.result.final.dispatch, false);
+  } finally {
+    await app.close();
+  }
+
+  const failing = createLiveService({
+    host: "10.0.0.9",
+    key: "test-key",
+    clock: () => now,
+    adapterFactory: fakeAdapterFactory(),
+    detectRun: async () => {
+      throw Error("busy: 设备忙");
+    },
+    decodeRun: async () => {
+      throw Error("解码帧失败");
+    },
+    visionRun: async () => ({
+      responseModel: "MiniCPM-V-4.7-35B-A3B",
+      ms: 300,
+      raw: JSON.stringify({ clear: true, occupied: true, dirty: false }),
+      get facts() {
+        return { clear: true, occupied: true, dirty: false };
+      },
+    }),
+  });
+  const app2 = floor(":memory:", "live", undefined, () => now, {
+    capture: failing.capture,
+    authorize: failing.authorize,
+    vision: failing.vision,
+    regions: failing.regions,
+    live: failing,
+    key: "test-key",
+    decide: async () => ({
+      model: "MiniCPM5-15B-A2.5B",
+      raw: JSON.stringify({ action: "monitor", reason: "画面正常", after: 30 }),
+    }),
+  });
+  try {
+    const saved = await app2.refresh("T03");
+    assert.equal(saved.status, "ready");
+    const rowState = app2.live.state().tables.T03;
+    assert.equal(rowState.detect.ran, false);
+    assert.match(rowState.detect.error, /busy/);
+    assert.match(rowState.gate.error, /解码/);
+  } finally {
+    await app2.close();
+  }
+});

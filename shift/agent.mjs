@@ -88,6 +88,13 @@ export function protect(input, decision) {
     after,
     dispatch: false,
   });
+  // 端侧 YOLO 与云端不一致时不下结论，降级人工核对；无 Key 时 facts 不会凭空出现。
+  if (
+    facts?.yolo?.ran === true &&
+    facts.yolo.person === true &&
+    (facts.visible !== true || facts.seated !== true)
+  )
+    return verdict("manual", "端侧检测到人，但云端未确认在座，请人工核对。");
   if (
     !facts ||
     facts.visible !== true ||
@@ -102,6 +109,13 @@ export function protect(input, decision) {
         : "视觉证据不足，不变更桌况。",
     );
   if (
+    facts.yolo?.ran === true &&
+    facts.yolo.person === false &&
+    facts.yolo.tableware === false &&
+    facts.remains === true
+  )
+    return verdict("manual", "端侧未见人员与餐具，但云端判断有残留，请人工核对。");
+  if (
     !decision ||
     !Object.hasOwn(labels, decision.action) ||
     !Number.isInteger(decision.after) ||
@@ -109,6 +123,8 @@ export function protect(input, decision) {
     !decision.reason.trim()
   )
     return verdict("wait", "没有有效的云端决策，保留当前状态。");
+  if (facts.gate && facts.gate.changed === false && decision.action === "recheck")
+    return verdict("manual", "画面未见变化，暂不复查，请人工核对。");
   if (!seat || !["seated", "departed"].includes(seat.state) || !order)
     return verdict(
       "wait",

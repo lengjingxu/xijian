@@ -285,3 +285,22 @@ test("R2 high priority ranks first, waiting table gets fourth turn, replaced occ
   );
   assert.ok(!requests.some((item) => item.tableKey === "T8"));
 });
+
+test("二级视觉门：首窗建立基准，静帧不排 V，变化帧放行并标注 f-motion", async () => {
+  const model = scene();
+  await model.start();
+  const first = model.agent.inspect();
+  assert.equal(first.counters.V, 1);
+  // 第 4 秒起带显式 changed=false（静帧），不再排 V。
+  for (const at of [4000, 5000, 6000, 7000]) {
+    await model.tick(at, 1, { frame: { changed: false, visualScore: 0 } });
+  }
+  const still = model.agent.inspect();
+  assert.equal(still.counters.V, 1);
+  // 变化帧 + 静帧之后真正变化：gate 需要连续 3 个采样确认稳定，再允许排 V。
+  let changed = null;
+  for (const at of [210000, 211000, 212000]) {
+    changed = await model.tick(at, 0, { frame: { changed: true, visualScore: 0.2 } });
+  }
+  assert.equal(changed.counters.V, 2);
+});

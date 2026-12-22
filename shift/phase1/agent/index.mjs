@@ -1,4 +1,5 @@
 import { createGate, hash, id, time } from "./gate.mjs";
+import { createVisualGate } from "./visual-gate.mjs";
 import { project, serviceTasks, observeScene } from "./skills.mjs";
 import { ledger } from "./ledger.mjs";
 
@@ -71,6 +72,7 @@ export function createAgent({
       };
   const book = ledger(state);
   const gate = createGate({ cursors: state.cursors, calibration });
+  const visualGate = createVisualGate();
   let rows = new Map(),
     busy = false,
     trusted = !checkpoint;
@@ -135,6 +137,7 @@ export function createAgent({
     for (const row of rows.values()) state.suspended[row.tableKey] = row.stamp;
     rows.clear();
     gate.reset();
+    visualGate.reset();
     for (const review of [...state.reviews]) book.cancel(review, now, reason);
     queue.clear();
     regions.clear();
@@ -206,6 +209,50 @@ export function createAgent({
       }
       for (const result of gate.sample(frame, now)) {
         const { tableKey, reason, device } = result;
+        // Miloco 风格二级门：YOLO 端侧粗筛或宿主帧差分标出的 changed/score
+        // 只决定“要不要叫醒视觉”，静帧（changed=false）不排 V；首窗由 gate 的
+        // 冷启动/基线放行来建立基准。门控值写成 f- 临时引用，只在本地使用。
+        // 只有当宿主/板端提供显式视觉信号（YOLO 粗筛或灰度帧差）时，才用二级门
+        // 收窄 V；未提供时保持一期 gate 自身的判定，兼容全部既有模拟与测试。
+        const hasVisualSignal =
+          typeof frame.changed === "boolean" ||
+          Number.isFinite(frame.visualScore) ||
+          Number.isFinite(result.visualScore);
+        const motion = hasVisualSignal
+          ? visualGate.sample(
+              {
+                device: result.device + "#" + (tableKey || "all"),
+                changed:
+                  typeof frame.changed === "boolean" ? frame.changed === true : result.changed === true,
+                score: Number.isFinite(result.visualScore)
+                  ? result.visualScore
+                  : Number.isFinite(frame.visualScore)
+                    ? frame.visualScore
+                    : undefined,
+                intraMax: Number.isFinite(result.visualIntraMax)
+                  ? result.visualIntraMax
+                  : Number.isFinite(frame.visualIntraMax)
+                    ? frame.visualIntraMax
+                    : undefined,
+                crossMax: Number.isFinite(result.visualCrossMax)
+                  ? result.visualCrossMax
+                  : Number.isFinite(frame.visualCrossMax)
+                    ? frame.visualCrossMax
+                    : undefined,
+                forced: result.status === "baseline",
+              },
+              now,
+            )
+          : null;
+        // 提供显式信号时，门控通过才允许排 V；未提供信号时沿用一期 gate 的判定。
+        const motionChanged = motion ? result.changed && motion.changed : result.changed;
+        const motionEvidence = !motion
+          ? null
+          : motion.forced
+            ? "f-baseline"
+            : motion.changed
+              ? "f-motion"
+              : "f-still";
         for (const [key, clue] of Object.entries(state.clues)) {
           if (clue.device !== device || (tableKey && tableKey !== key)) continue;
           const review = state.reviews.find(
@@ -237,7 +284,7 @@ export function createAgent({
         fresh.set(tableKey, result);
         if (queue.get(tableKey)?.visual && queue.get(tableKey).visual !== token) queue.delete(tableKey);
         if (
-          result.changed &&
+          motionChanged &&
           state.online &&
           result.capturedAt >=
             Math.max(
@@ -246,12 +293,18 @@ export function createAgent({
               rows.get(tableKey)?.leftAt ?? 0,
             )
         )
-          schedule(tableKey, now, rows.get(tableKey)?.leftAt != null ? 1 : 3, { visual: token });
+          schedule(
+            tableKey,
+            now,
+            rows.get(tableKey)?.leftAt != null ? 1 : 3,
+            motionEvidence ? { visual: token, visionSignal: motionEvidence } : { visual: token },
+          );
       }
     }
     for (const [key, region] of regions) {
       if (now - region.at < 1000 || fresh.has(key)) continue;
       gate.reset(key);
+      visualGate.reset(region.device + "#" + key);
       regions.delete(key);
       if (queue.get(key)?.visual) queue.delete(key);
       const review = state.reviews.find((item) => item.tableKey === key && item.action === "recheck");
@@ -491,6 +544,7 @@ export function createAgent({
     for (const [key, row] of rows)
       if (next.get(key)?.scope !== row.scope) {
         gate.reset(key);
+        visualGate.reset();
         regions.delete(key);
       }
     rows = next;
