@@ -1,395 +1,300 @@
-import { createHash } from "node:crypto";
+// 人脸库核心复用任务 C（feat/xijian-miloco-extras, PR #2）的 face-revisit.mjs：
+// 余弦相似度、阈值匹配、最多 3 个 prototype、容量上限与 checkpoint 往返都由核心实现。
+// 本文件只做薄适配：本地 JSON 持久化、访客档案字段、到访时间窗去重与删除/清空。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import {
+  createFaceLibrary as createCoreFaceLibrary,
+  cosineSimilarity,
+  normalizeEmbedding,
+  FACE_LIBRARY_DEFAULTS as CORE_DEFAULTS,
+} from "./face-revisit.mjs";
+
+export { cosineSimilarity, normalizeEmbedding };
 
 export const FACE_LIBRARY_DEFAULTS = Object.freeze({
-  threshold: 0.72,
-  margin: 0.05,
-  maxSamples: 8,
-  maxVisitors: 2000,
-  dedupeSample: 0.98,
+  ...CORE_DEFAULTS,
   visitWindowMs: 30 * 60 * 1000,
+  persist: null,
 });
 
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
-const validId = (value) =>
-  typeof value === "string" && /^[a-zA-Z0-9_.:-]{1,96}$/.test(value);
-
-export function normalizeEmbedding(embedding) {
-  if (!Array.isArray(embedding) || embedding.length < 2 || embedding.length > 4096)
-    throw Error("invalid_embedding");
-  let norm = 0;
-  for (const value of embedding) {
-    if (!finite(value)) throw Error("invalid_embedding");
-    norm += value * value;
-  }
-  if (!(norm > 0)) throw Error("invalid_embedding");
-  const scale = 1 / Math.sqrt(norm);
-  return embedding.map((value) => value * scale);
-}
-
-export function cosineSimilarity(first, second) {
-  if (!Array.isArray(first) || !Array.isArray(second) || first.length !== second.length)
-    throw Error("invalid_embedding");
-  let dot = 0;
-  let left = 0;
-  let right = 0;
-  for (let index = 0; index < first.length; index++) {
-    const a = first[index];
-    const b = second[index];
-    if (!finite(a) || !finite(b)) throw Error("invalid_embedding");
-    dot += a * b;
-    left += a * a;
-    right += b * b;
-  }
-  if (!(left > 0) || !(right > 0)) throw Error("invalid_embedding");
-  return Math.max(-1, Math.min(1, dot / Math.sqrt(left * right)));
-}
-
-function validateOptions(options, allowPersist) {
-  if (!options || typeof options !== "object" || Array.isArray(options))
-    throw Error("invalid_face_config");
-  const config = { ...FACE_LIBRARY_DEFAULTS, ...options };
-  if (!finite(config.threshold) || config.threshold <= 0 || config.threshold > 1)
-    throw Error("invalid_face_config");
-  if (!finite(config.margin) || config.margin < 0 || config.margin >= 1)
-    throw Error("invalid_face_config");
-  if (!Number.isInteger(config.maxSamples) || config.maxSamples < 1)
-    throw Error("invalid_face_config");
-  if (!Number.isInteger(config.maxVisitors) || config.maxVisitors < 1)
-    throw Error("invalid_face_config");
-  if (!finite(config.dedupeSample) || config.dedupeSample <= 0 || config.dedupeSample > 1)
-    throw Error("invalid_face_config");
-  if (!finite(config.visitWindowMs) || config.visitWindowMs < 1)
-    throw Error("invalid_face_config");
-  if (config.persist != null && (!allowPersist || typeof config.persist !== "string"))
-    throw Error("invalid_face_config");
-  if (config.persist === "" || (config.persist && !config.persist.trim()))
-    throw Error("invalid_face_config");
-  return config;
-}
-
-function visitorFromRecord(record) {
-  return {
-    personId: record.personId,
-    createdAt: record.createdAt,
-    firstVisit: record.firstVisit,
-    lastVisit: record.lastVisit,
-    visitCount: record.visitCount,
-    lastTableKey: record.lastTableKey ?? null,
-    samples: record.samples,
-    tables: record.tables || {},
-    history: record.history || [],
-    ...(record.visitClosed ? { visitClosed: true } : {}),
-  };
-}
+const validId = (value) => typeof value === "string" && /^[a-zA-Z0-9_.:-]{1,96}$/.test(value);
 
 export function createFaceLibrary(options = {}) {
-  const { clock = () => Date.now(), checkpoint, ...rest } = options || {};
+  const {
+    persist = null,
+    checkpoint,
+    clock = () => Date.now(),
+    visitWindowMs = FACE_LIBRARY_DEFAULTS.visitWindowMs,
+    ...rest
+  } = options || {};
+  if (persist !== null && (typeof persist !== "string" || !persist.trim()))
+    throw Error("invalid_face_config");
   if (typeof clock !== "function") throw Error("invalid_face_config");
-  const config = validateOptions(rest, true);
-  let visitors = new Map();
-  let nextPerson = 1;
+  if (!finite(visitWindowMs) || visitWindowMs < 1) throw Error("invalid_face_config");
+  if (rest.margin !== undefined) throw Error("invalid_face_config");
 
-  if (checkpoint !== undefined) {
-    if (!checkpoint || checkpoint.version !== 1 || !checkpoint.visitors || typeof checkpoint.visitors !== "object")
-      throw Error("invalid_face_checkpoint");
-    if (Number.isInteger(checkpoint.nextPerson) && checkpoint.nextPerson >= 1)
-      nextPerson = checkpoint.nextPerson;
-    for (const [personId, record] of Object.entries(checkpoint.visitors)) {
-      if (!validId(personId) || !record || typeof record !== "object" || !Array.isArray(record.samples))
-        throw Error("invalid_face_checkpoint");
-      const samples = record.samples.map(normalizeEmbedding);
-      if (!samples.length) throw Error("invalid_face_checkpoint");
-      visitors.set(
-        personId,
-        visitorFromRecord({
-          ...record,
-          personId,
-          samples,
-          createdAt: finite(record.createdAt) ? record.createdAt : 0,
-          firstVisit: finite(record.firstVisit) ? record.firstVisit : 0,
-          lastVisit: finite(record.lastVisit) ? record.lastVisit : 0,
-          visitCount: Number.isInteger(record.visitCount) && record.visitCount >= 1 ? record.visitCount : 1,
-        }),
+  let saved = null;
+  if (checkpoint === undefined && persist && existsSync(persist)) {
+    try {
+      saved = JSON.parse(readFileSync(persist, "utf8"));
+    } catch {
+      throw Error("invalid_face_store");
+    }
+    if (!saved || saved.version !== 1 || !saved.visitors || typeof saved.visitors !== "object")
+      throw Error("invalid_face_store");
+  }
+  let core = createCoreFaceLibrary({
+    ...rest,
+    clock,
+    checkpoint: checkpoint ?? saved ?? undefined,
+  });
+
+  function snapshot() {
+    const raw = core.snapshot();
+    const visitors = {};
+    for (const [visitorId, record] of Object.entries(raw.visitors)) {
+      const visited = Object.values(record.visitLog || {}).filter(finite);
+      const firstVisit = finite(record.createdAt)
+        ? record.createdAt
+        : Math.min(...(visited.length ? visited : [0]));
+      const lastVisit = Math.max(
+        finite(record.lastSeenAt) ? record.lastSeenAt : 0,
+        ...(visited.length ? visited : [0]),
       );
+      visitors[visitorId] = {
+        ...record,
+        visitorId,
+        personId: visitorId,
+        visits: record.visits,
+        visitCount: record.visits,
+        firstVisit,
+        lastVisit,
+        tables: record.tables && typeof record.tables === "object" ? record.tables : {},
+        history: Array.isArray(record.history) ? record.history : [],
+      };
     }
-  } else if (config.persist && existsSync(config.persist)) {
-    const loaded = JSON.parse(readFileSync(config.persist, "utf8"));
-    if (loaded.version !== 1 || !loaded.visitors) throw Error("invalid_face_store");
-    if (Number.isInteger(loaded.nextPerson) && loaded.nextPerson >= 1) nextPerson = loaded.nextPerson;
-    for (const [personId, record] of Object.entries(loaded.visitors)) {
-      if (!validId(personId) || !record || !Array.isArray(record.samples) || !record.samples.length)
-        throw Error("invalid_face_store");
-      visitors.set(personId, visitorFromRecord({ ...record, personId, samples: record.samples.map(normalizeEmbedding) }));
-    }
+    return { version: 1, nextVisitor: raw.nextVisitor, visitors };
   }
 
-  function snapshot(now) {
+  function save(now) {
+    if (!persist) return;
+    mkdirSync(dirname(persist), { recursive: true, mode: 0o700 });
+    const record = snapshot();
+    record.savedAt = finite(now) ? now : clock();
+    const temp = persist + ".tmp-" + process.pid;
+    writeFileSync(temp, JSON.stringify(record), { mode: 0o600 });
+    renameSync(temp, persist);
+  }
+
+  function decorated(result) {
+    if (!result) return null;
+    const visitCount = result.visits || 0;
+    const isReturning = visitCount >= 2;
     return {
-      version: 1,
-      savedAt: finite(now) ? now : clock(),
-      nextPerson,
-      visitors: Object.fromEntries(
-        [...visitors.entries()].map(([personId, record]) => [personId, structuredClone(record)]),
-      ),
+      personId: result.visitorId ?? null,
+      visitorId: result.visitorId ?? null,
+      score: result.similarity == null ? 0 : Math.max(-1, Math.min(1, result.similarity)),
+      similarity: result.similarity ?? null,
+      isReturning,
+      returning: !!result.returning,
+      visitCount,
+      visits: visitCount,
+      isNew: !!result.isNew,
+      visitIncremented: !!result.returning && !result.isNew,
+      label: isReturning ? `回头客 第 ${visitCount} 次到访` : "新客",
     };
   }
 
-  function save() {
-    if (!config.persist) return;
-    mkdirSync(dirname(config.persist), { recursive: true, mode: 0o700 });
-    const body = JSON.stringify(snapshot(clock()));
-    const temp = config.persist + ".tmp-" + process.pid;
-    writeFileSync(temp, body, { mode: 0o600 });
-    renameSync(temp, config.persist);
-  }
-
-  function scorePerson(normalized, visitor) {
-    let best = -1;
-    for (const sample of visitor.samples) {
-      const score = cosineSimilarity(normalized, sample);
-      if (score > best) best = score;
+  function bestMatch(embedding) {
+    const normalized = normalizeEmbedding(embedding);
+    const raw = core.snapshot();
+    let best = null;
+    for (const [visitorId, record] of Object.entries(raw.visitors)) {
+      for (const prototype of record.prototypes || []) {
+        const score = cosineSimilarity(normalized, prototype);
+        if (!best || score > best.score) best = { visitorId, score };
+      }
     }
     return best;
   }
 
-  function rank(normalized) {
-    const ranking = [];
-    for (const visitor of visitors.values())
-      ranking.push({ personId: visitor.personId, score: scorePerson(normalized, visitor) });
-    ranking.sort((first, second) => second.score - first.score || first.personId.localeCompare(second.personId));
-    return ranking;
-  }
-
-  function match(embedding) {
-    const normalized = normalizeEmbedding(embedding);
-    const ranking = rank(normalized);
-    const top1 = ranking[0] || null;
-    const top2 = ranking[1] || null;
-    const margin = top1 && top2 ? top1.score - top2.score : Infinity;
-    const accepted = !!top1 && top1.score >= config.threshold && margin >= config.margin;
-    const visitor = accepted ? visitors.get(top1.personId) : null;
+  function matchOnly(embedding) {
+    const best = bestMatch(embedding);
+    const accepted = !!best && best.score >= core.config.threshold;
+    if (!accepted) {
+      return {
+        personId: null,
+        visitorId: null,
+        score: best ? Math.max(-1, Math.min(1, best.score)) : 0,
+        similarity: best ? best.score : null,
+        isReturning: false,
+        returning: false,
+        visitCount: 0,
+        visits: 0,
+        isNew: false,
+        visitIncremented: false,
+        label: null,
+      };
+    }
+    const raw = core.snapshot();
+    const record = raw.visitors[best.visitorId];
+    const visitCount = record?.visits || 0;
     return {
-      personId: visitor ? visitor.personId : null,
-      score: accepted ? top1.score : top1 ? Math.max(0, top1.score) : 0,
-      margin: Number.isFinite(margin) ? margin : 1,
-      isReturning: !!visitor && visitor.visitCount >= 2,
-      visitCount: visitor ? visitor.visitCount : 0,
-      firstVisit: visitor ? visitor.firstVisit : null,
-      lastVisit: visitor ? visitor.lastVisit : null,
-      label: visitor ? `回头客 第 ${visitor.visitCount} 次到访` : null,
-      accepted,
-      normalized,
+      personId: best.visitorId,
+      visitorId: best.visitorId,
+      score: Math.max(-1, Math.min(1, best.score)),
+      similarity: best.score,
+      isReturning: visitCount >= 2,
+      returning: false,
+      visitCount,
+      visits: visitCount,
+      isNew: false,
+      visitIncremented: false,
+      label: visitCount >= 2 ? `回头客 第 ${visitCount} 次到访` : "新客",
     };
   }
 
-  function addSample(visitor, normalized) {
-    if (visitor.samples.length < config.maxSamples) {
-      const duplicate = visitor.samples.some(
-        (sample) => cosineSimilarity(sample, normalized) >= config.dedupeSample,
-      );
-      if (!duplicate) visitor.samples.push(normalized);
-      return;
+  function visitWindow(embedding, at) {
+    const best = bestMatch(embedding);
+    if (best && best.score >= core.config.threshold) {
+      const raw = core.snapshot();
+      const visitor = raw.visitors[best.visitorId];
+      if (
+        visitor &&
+        visitor.lastVisitId !== null &&
+        Math.abs(at - (visitor.lastSeenAt || 0)) < visitWindowMs
+      )
+        return visitor.lastVisitId;
     }
-    let closest = 0;
-    let best = -1;
-    for (let index = 0; index < visitor.samples.length; index++) {
-      const similarity = cosineSimilarity(visitor.samples[index], normalized);
-      if (similarity > best) {
-        best = similarity;
-        closest = index;
-      }
-    }
-    const weight = Math.min(visitor.visitCount, 32);
-    visitor.samples[closest] = normalizeEmbedding(
-      visitor.samples[closest].map((value, index) => (value * weight + normalized[index]) / (weight + 1)),
-    );
+    return "w:" + Math.floor(at / visitWindowMs);
   }
 
-  function recordVisit(visitor, at, tableKey) {
-    const sameVisit =
-      !visitor.visitClosed &&
-      at - visitor.lastVisit >= 0 &&
-      at - visitor.lastVisit < config.visitWindowMs;
-    if (sameVisit) {
-      visitor.lastVisit = Math.max(visitor.lastVisit, at);
-      const entry = visitor.history.at(-1);
-      if (entry) entry.lastAt = visitor.lastVisit;
-      if (tableKey !== null) visitor.lastTableKey = tableKey;
-      return false;
+  function updateMeta(before, after, visitorId, visitId, at, tableKey) {
+    const record = after.visitors[visitorId];
+    if (!record) return;
+    const previously = before.visitors[visitorId];
+    const freshVisit = !(previously && previously.visitLog && previously.visitLog[visitId] !== undefined);
+    const tables = { ...(record.tables || {}) };
+    const history = Array.isArray(record.history) ? [...record.history] : [];
+    if (freshVisit) {
+      if (tableKey !== null) tables[tableKey] = (tables[tableKey] || 0) + 1;
+      history.push({ visitId, tableKey, at });
+      if (history.length > 64) history.splice(0, history.length - 64);
     }
-    delete visitor.visitClosed;
-    visitor.visitCount += 1;
-    visitor.lastVisit = at;
-    if (tableKey !== null) {
-      visitor.lastTableKey = tableKey;
-      visitor.tables[tableKey] = (visitor.tables[tableKey] || 0) + 1;
-    }
-    visitor.history.push({ at, tableKey });
-    if (visitor.history.length > 64) visitor.history.splice(0, visitor.history.length - 64);
-    return true;
+    record.tables = tables;
+    record.history = history;
+  }
+
+  function observe(embedding, { at, tableKey = null, visitId = null } = {}) {
+    const seenAt = at === undefined ? clock() : at;
+    if (!finite(seenAt)) throw Error("invalid_time");
+    if (tableKey !== null && !validId(tableKey)) throw Error("invalid_table");
+    if (visitId !== null && (!validId(visitId) || visitId.length > 80)) throw Error("invalid_visit");
+    const effectiveVisit = visitId === null ? visitWindow(embedding, seenAt) : visitId;
+    const before = core.snapshot();
+    const result = core.observe(embedding, { at: seenAt, tableKey, visitId: effectiveVisit });
+    const after = core.snapshot();
+    updateMeta(before, after, result.visitorId, effectiveVisit, seenAt, tableKey);
+    core = createCoreFaceLibrary({ ...rest, clock, checkpoint: after });
+    save(seenAt);
+    return decorated(result);
+  }
+
+  function identify(embedding, { at, tableKey = null, visitId = null, autoEnroll = true } = {}) {
+    const seenAt = at === undefined ? clock() : at;
+    if (!finite(seenAt)) throw Error("invalid_time");
+    if (!autoEnroll) return matchOnly(embedding);
+    return observe(embedding, { at: seenAt, tableKey, visitId });
   }
 
   function resetVisit(personId) {
-    const visitor = visitors.get(personId);
-    if (!visitor) return false;
-    visitor.visitClosed = true;
+    if (typeof personId !== "string") return false;
+    const raw = core.snapshot();
+    const record = raw.visitors[personId];
+    if (!record) return false;
+    const visitors = { ...raw.visitors };
+    visitors[personId] = { ...record, lastVisitId: null };
+    core = createCoreFaceLibrary({
+      ...rest,
+      clock,
+      checkpoint: { version: 1, nextVisitor: raw.nextVisitor, visitors },
+    });
     save();
     return true;
   }
 
-  function enroll(embedding, { at, tableKey = null } = {}) {
-    const now = finite(at) ? at : clock();
-    if (!finite(now)) throw Error("invalid_time");
-    if (tableKey !== null && !validId(tableKey)) throw Error("invalid_table");
-    if (visitors.size >= config.maxVisitors) {
-      let oldest = null;
-      for (const visitor of visitors.values())
-        if (!oldest || visitor.lastVisit < oldest.lastVisit) oldest = visitor;
-      if (oldest) visitors.delete(oldest.personId);
-    }
-    const personId = "p-" + nextPerson++;
-    const visitor = {
-      personId,
-      createdAt: now,
-      firstVisit: now,
-      lastVisit: now,
-      visitCount: 1,
-      lastTableKey: tableKey,
-      samples: [normalizeEmbedding(embedding)],
-      tables: tableKey ? { [tableKey]: 1 } : {},
-      history: [{ at: now, tableKey }],
-    };
-    visitors.set(personId, visitor);
-    save();
-    return {
-      personId,
-      score: 1,
-      margin: 1,
-      isReturning: false,
-      visitCount: 1,
-      firstVisit: now,
-      lastVisit: now,
-      isNew: true,
-      visitIncremented: true,
-      label: "新客",
-    };
-  }
-
-  function identify(embedding, { at, tableKey = null, autoEnroll = true } = {}) {
-    const now = finite(at) ? at : clock();
-    if (!finite(now)) throw Error("invalid_time");
-    if (tableKey !== null && !validId(tableKey)) throw Error("invalid_table");
-    const normalized = normalizeEmbedding(embedding);
-    const matched = match(normalized);
-    if (!matched.personId) {
-      if (!autoEnroll) {
-        return {
-          personId: null,
-          score: matched.score,
-          margin: matched.margin,
-          isReturning: false,
-          visitCount: 0,
-          firstVisit: null,
-          lastVisit: null,
-          isNew: false,
-          visitIncremented: false,
-          label: null,
-          at: now,
-        };
-      }
-      const created = enroll(embedding, { at: now, tableKey });
-      return { ...created, at: now, known: false };
-    }
-    const visitor = visitors.get(matched.personId);
-    const incremented = recordVisit(visitor, now, tableKey);
-    addSample(visitor, normalized);
-    save();
-    return {
-      personId: visitor.personId,
-      score: matched.score,
-      margin: matched.margin,
-      isNew: false,
-      visitIncremented: incremented,
-      visitCount: visitor.visitCount,
-      isReturning: visitor.visitCount >= 2,
-      firstVisit: visitor.firstVisit,
-      lastVisit: visitor.lastVisit,
-      label: visitor.visitCount >= 2 ? `回头客 第 ${visitor.visitCount} 次到访` : "新客",
-      known: true,
-      at: now,
-    };
-  }
-
-  const observe = identify;
-
-  function lookup(embedding) {
-    const result = match(embedding);
-    delete result.normalized;
-    return result;
-  }
-
   function inspect(personId) {
-    if (personId !== undefined) {
-      const visitor = visitors.get(personId);
-      return visitor ? structuredClone(visitor) : null;
-    }
-    return [...visitors.values()].map((visitor) => {
-      const record = structuredClone(visitor);
-      record.sampleCount = record.samples.length;
-      delete record.samples;
-      return record;
+    const all = snapshot().visitors;
+    if (personId !== undefined) return all[personId] ? structuredClone(all[personId]) : null;
+    return Object.values(all).map((visitor) => structuredClone(visitor));
+  }
+
+  function resetCore(raw) {
+    core = createCoreFaceLibrary({
+      ...rest,
+      clock,
+      checkpoint: { version: 1, nextVisitor: raw.nextVisitor, visitors: raw.visitors },
     });
   }
 
   function remove(personId) {
-    if (!visitors.delete(personId)) return false;
+    if (typeof personId !== "string") return false;
+    const raw = core.snapshot();
+    if (!Object.prototype.hasOwnProperty.call(raw.visitors, personId)) return false;
+    const visitors = { ...raw.visitors };
+    delete visitors[personId];
+    resetCore({ nextVisitor: raw.nextVisitor, visitors });
     save();
     return true;
   }
 
   function clear() {
-    visitors = new Map();
+    resetCore({ nextVisitor: 1, visitors: {} });
     save();
   }
 
   function exportJSON() {
-    return snapshot(clock());
+    return snapshot();
   }
 
   function importJSON(data) {
     if (!data || data.version !== 1 || !data.visitors || typeof data.visitors !== "object")
       throw Error("invalid_face_store");
-    visitors = new Map();
-    nextPerson = Number.isInteger(data.nextPerson) && data.nextPerson >= 1 ? data.nextPerson : 1;
-    for (const [personId, record] of Object.entries(data.visitors)) {
-      if (!validId(personId) || !record || !Array.isArray(record.samples) || !record.samples.length)
-        throw Error("invalid_face_store");
-      visitors.set(personId, visitorFromRecord({ ...record, personId, samples: record.samples.map(normalizeEmbedding) }));
-    }
+    resetCore({
+      nextVisitor: Number.isInteger(data.nextVisitor) && data.nextVisitor >= 1 ? data.nextVisitor : 1,
+      visitors: data.visitors,
+    });
     save();
-    return snapshot(clock());
+    return snapshot();
   }
 
   function digest() {
-    return createHash("sha256").update(JSON.stringify(snapshot())).digest("hex");
+    const body = JSON.stringify(snapshot());
+    let hash = 2166136261;
+    for (let index = 0; index < body.length; index++) {
+      hash ^= body.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16).padStart(8, "0");
   }
 
   return {
-    identify,
-    resetVisit,
-    match: lookup,
+    config: { ...core.config, visitWindowMs, persist },
     observe,
-    enroll,
-    lookup,
+    identify,
+    match: (embedding) => matchOnly(embedding),
+    lookup: (embedding) => matchOnly(embedding),
+    enroll: (embedding, { at, tableKey = null, visitId = null } = {}) =>
+      observe(embedding, { at, tableKey, visitId }),
+    resetVisit,
     inspect,
-    remove,
-    clear,
     snapshot,
     exportJSON,
     importJSON,
+    remove,
+    clear,
     digest,
-    config: { ...config },
   };
 }

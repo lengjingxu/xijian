@@ -62,6 +62,11 @@ export function faceRevisitPlugin({
       if (row) return visitOf(row);
       return null;
     };
+    function readStored(visit) {
+      if (!db) return null;
+      const row = db.prepare("SELECT body FROM table_faces WHERE id=?").get(visit);
+      return row ? JSON.parse(row.body).current : null;
+    }
     function remember(visit, summary) {
       if (!visit || !summary) return;
       byVisit.set(visit, summary);
@@ -73,15 +78,15 @@ export function faceRevisitPlugin({
       if (record.history.length > 64) record.history.splice(0, record.history.length - 64);
       db.prepare("INSERT OR REPLACE INTO table_faces VALUES(?,?)").run(visit, JSON.stringify(record));
     }
+    function faceFor(id, visit) {
+      const key = visit ?? (id ? currentVisit(id) : null);
+      if (!key) return null;
+      return byVisit.get(key) || readStored(key);
+    }
     function inspect(id) {
       const job = originalInspect(id);
       if (!job) return job;
-      let face = byVisit.get(job.visit) || null;
-      if (!face && db) {
-        const row = db.prepare("SELECT body FROM table_faces WHERE id=?").get(job.visit);
-        face = row ? JSON.parse(row.body).current : null;
-      }
-      return applyToJob(job, face);
+      return applyToJob(job, faceFor(id, job.visit));
     }
     function attachFace(id, summary, visit) {
       if (!summary || !visit) return;
@@ -91,18 +96,11 @@ export function faceRevisitPlugin({
       ? async (...args) => {
           const job = await originalPreview(...args);
           if (!job) return job;
-          let face = byVisit.get(job.visit) || null;
-          if (!face && db) {
-            const row = db.prepare("SELECT body FROM table_faces WHERE id=?").get(job.visit);
-            face = row ? JSON.parse(row.body).current : null;
-          }
-          return applyToJob(job, face);
+          return applyToJob(job, faceFor(job.id || args[0], job.visit));
         }
       : undefined;
-    return {
+    const api = {
       capture: (frame, observe, options) => originalCapture(frame, observe, options),
-      inspect,
-      preview,
       identify: (id, embedding, { at } = {}) => {
         const visit = currentVisit(id);
         if (!visit) throw Error("无此桌位");
@@ -116,17 +114,22 @@ export function faceRevisitPlugin({
       },
       faceOf: (id) => {
         const visit = currentVisit(id);
-        return visit ? byVisit.get(visit) || null : null;
+        return visit ? byVisit.get(visit) || readStored(visit) : null;
+      },
+      summary: (id) => {
+        const visit = currentVisit(id);
+        const face = visit ? byVisit.get(visit) || readStored(visit) : null;
+        return face ? summaryOf(id, face) : null;
       },
       install() {
         station.inspect = inspect;
         if (preview) station.preview = preview;
         station.attachFace = attachFace;
         station.faceRevisit = api;
-        api.identify = api.identify;
         return api;
       },
     };
+    return api;
   }
 
   const api = {
@@ -151,10 +154,9 @@ export function createStationFaceRevisit({
   snapshot,
   faces,
   threshold,
-  margin,
   visitWindowMs,
 } = {}) {
-  const library = faces || createFaceLibrary({ clock, threshold, margin, visitWindowMs });
+  const library = faces || createFaceLibrary({ clock, threshold, visitWindowMs });
   if (db) db.exec("CREATE TABLE IF NOT EXISTS table_faces(id TEXT PRIMARY KEY, body TEXT)");
   const plugin = faceRevisitPlugin({ faces: library, clock });
   function identify(id, embedding, { at } = {}) {
