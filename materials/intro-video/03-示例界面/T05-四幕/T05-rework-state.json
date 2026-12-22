@@ -1,0 +1,176 @@
+{
+  "scenario": "rework",
+  "tables": {
+    "id": "T05",
+    "zone": "内厅",
+    "log": [
+      {
+        "at": 1797903687728,
+        "text": "复拍未通过 · 仍需收台",
+        "by": "Harness"
+      },
+      {
+        "at": 1797903686288,
+        "text": "员工确认 · 发起复拍",
+        "by": "前厅"
+      },
+      {
+        "at": 1797903657788,
+        "text": "待收台",
+        "by": "Harness"
+      },
+      {
+        "at": 1797903476738,
+        "text": "等待复查",
+        "by": "Harness"
+      },
+      {
+        "at": 1797903469448,
+        "text": "离席初检",
+        "by": "Harness"
+      },
+      {
+        "at": 1797903024788,
+        "text": "已核实收款",
+        "by": "演练"
+      },
+      {
+        "at": 1797902364788,
+        "text": "上桌 · 清炒时蔬",
+        "by": "演练"
+      },
+      {
+        "at": 1797902244788,
+        "text": "上桌 · 松鼠桂鱼",
+        "by": "演练"
+      },
+      {
+        "at": 1797902124788,
+        "text": "上桌 · 葱油鸡",
+        "by": "演练"
+      },
+      {
+        "at": 1797901824788,
+        "text": "下单 · 葱油鸡、松鼠桂鱼、清炒时蔬",
+        "by": "演练"
+      },
+      {
+        "at": 1797901584788,
+        "text": "已接待",
+        "by": "演练"
+      },
+      {
+        "at": 1797901524788,
+        "text": "新客落座",
+        "by": "演练"
+      }
+    ],
+    "items": [
+      {
+        "name": "葱油鸡",
+        "cents": 3800,
+        "at": 1797901824788,
+        "served": 1797902124788
+      },
+      {
+        "name": "松鼠桂鱼",
+        "cents": 9800,
+        "at": 1797901824788,
+        "served": 1797902244788
+      },
+      {
+        "name": "清炒时蔬",
+        "cents": 2200,
+        "at": 1797901824788,
+        "served": 1797902364788
+      }
+    ],
+    "revision": 7,
+    "arrived": 1797901524788,
+    "greeted": 1797901584788,
+    "bill": "T05-MXY0BQJ8",
+    "paid": 1797903024788,
+    "dirty": true,
+    "rect": [
+      0.15,
+      0.14,
+      0.7,
+      0.8
+    ],
+    "edge": {
+      "id": "T05",
+      "cycle": "b06994f4-336c-40e9-9bbf-ce3314beb6e3",
+      "left": 1797903469418,
+      "phase": "open",
+      "due": null,
+      "rect": [
+        0.15,
+        0.14,
+        0.7,
+        0.8
+      ],
+      "rev": 5,
+      "attempt": 3,
+      "frame": 3,
+      "failures": 0,
+      "seen": [
+        "ad7e0508875c23ebd879ea7f885b3bf5e11d1cff17fd3d037ff52022526d5460",
+        "327260546302e153793c82035f811cb96b820c7f82a02c76b7bef0a110e8d91e",
+        "7623040972e0ff3c1c3d60f3d491b704bfe1ea0cb22395f0104f2602e84efd5e"
+      ],
+      "deadline": null,
+      "updated": 1797903687728,
+      "reason": "rework",
+      "first": 1797903475088,
+      "taskId": "clean-b06994f4-336c-40e9-9bbf-ce3314beb6e3",
+      "confirmed": null,
+      "evidence": {
+        "at": 1797903686918,
+        "decisionSource": "replay",
+        "facts": {
+          "occupied": false,
+          "dirty": true,
+          "clear": true
+        },
+        "action": "rework",
+        "digest": "7623040972e0ff3c1c3d60f3d491b704bfe1ea0cb22395f0104f2602e84efd5e"
+      }
+    },
+    "left": 1797903469418,
+    "pictures": [
+      {
+        "rev": 2,
+        "stage": "离席初检",
+        "at": 1797903475088,
+        "number": "F01",
+        "src": "/picture/T05/b06994f4-336c-40e9-9bbf-ce3314beb6e3/5/2/ad7e0508875c23ebd879ea7f885b3bf5e11d1cff17fd3d037ff52022526d5460"
+      },
+      {
+        "rev": 3,
+        "stage": "到时复查",
+        "at": 1797903656618,
+        "number": "F02",
+        "src": "/picture/T05/b06994f4-336c-40e9-9bbf-ce3314beb6e3/5/3/327260546302e153793c82035f811cb96b820c7f82a02c76b7bef0a110e8d91e"
+      },
+      {
+        "rev": 5,
+        "stage": "复拍未过",
+        "at": 1797903686918,
+        "number": "F03",
+        "src": "/picture/T05/b06994f4-336c-40e9-9bbf-ce3314beb6e3/5/5/7623040972e0ff3c1c3d60f3d491b704bfe1ea0cb22395f0104f2602e84efd5e"
+      }
+    ],
+    "version": "1797901524788:/7/b06994f4-336c-40e9-9bbf-ce3314beb6e3/5/0.15,0.14,0.7,0.8",
+    "station": null
+  },
+  "tasks": [
+    {
+      "taskId": "clean-b06994f4-336c-40e9-9bbf-ce3314beb6e3",
+      "id": "T05",
+      "cycle": "b06994f4-336c-40e9-9bbf-ce3314beb6e3",
+      "status": "open",
+      "title": "收台",
+      "dispatch": false
+    }
+  ]
+}
