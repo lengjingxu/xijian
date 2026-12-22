@@ -43,7 +43,7 @@ function node(tag, text, style) {
 }
 function group(style, ...children) {
   const element = node("div", null, style);
-  element.append(...children);
+  element.append(...children.filter((child) => child != null));
   return element;
 }
 const label = (item) => names[item.tableKey] + " · " + item.cycle;
@@ -87,6 +87,18 @@ function card(item, view) {
     node("h3", actions[item.action]),
     node("div", item.reason, "reason"),
     node("p", facts),
+    item.face
+      ? node(
+          "p",
+          "人脸提示：" +
+            item.face.label +
+            (Number.isFinite(item.face.score)
+              ? " · 相似度 " + item.face.score.toFixed(2)
+              : "") +
+            "（仅店长提示，不派单、不关单）",
+          "face-note",
+        )
+      : null,
     refs,
     group(
       "row bottom",

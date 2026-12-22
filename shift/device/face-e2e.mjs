@@ -83,6 +83,17 @@ try {
   }
 
   const library = createFaceLibrary({ threshold: 0.8 });
+  if (known.faces.length > 1) {
+    const mate = known.faces[1].embedding;
+    const check = library.identify(mate, { at: 0, tableKey: "T03", visitId: "synthetic-visit-1" });
+    const revisit = library.identify(mate, {
+      at: 31 * 60 * 1000,
+      tableKey: "T03",
+      visitId: "synthetic-visit-2",
+    });
+    report.steps.mate = { ok: revisit.visitCount === 2, first: check.visitCount, second: revisit.visitCount };
+    assert("mate_library_counts_revisit", check.visitCount === 1 && revisit.visitCount === 2);
+  }
   const first = facesToLibrary(known.faces, library, { at: 0, tableKey: "T03" });
   const again = facesToLibrary(known.faces.slice(0, 1), library, { at: 31 * 60 * 1000, tableKey: "T03" });
   report.steps.library = {

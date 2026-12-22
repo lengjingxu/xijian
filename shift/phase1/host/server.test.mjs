@@ -47,6 +47,37 @@ test("店长只接收白名单字段，旧版、过期及非店长建议不显�
     assert.deepEqual(show(patch).advice, []);
 });
 
+test("离线店长端的人脸提示：只透出回头客摘要，不改变建议与白名单字段", () => {
+  const withFace = managerView(state, "one", {
+    faceOf: () => ({
+      personId: "V2",
+      score: 0.9412,
+      isReturning: true,
+      visitCount: 3,
+      label: "回头客 第 3 次到访",
+      embedding: [1, 0, 0],
+      extra: "private",
+    }),
+  });
+  const card = withFace.advice[0];
+  assert.equal(card.action, "welcome");
+  assert.equal(card.face.personId, "V2");
+  assert.equal(card.face.isReturning, true);
+  assert.equal(card.face.visitCount, 3);
+  assert.equal(card.face.score, 0.941);
+  assert.equal(card.face.label, "回头客 第 3 次到访");
+  assert.ok(!JSON.stringify(withFace).includes("embedding"));
+  assert.ok(!JSON.stringify(withFace).includes("private"));
+  assert.equal("face" in managerView(state, "one").advice[0], false);
+  const errorSafe = managerView(state, "one", {
+    faceOf: () => {
+      throw Error("face store broken");
+    },
+  });
+  assert.equal("face" in errorSafe.advice[0], false);
+  assert.equal(errorSafe.advice[0].action, "welcome");
+});
+
 test("一次性登录、来源、到期与回执约束，预览不执行推理或写操作", async (context) => {
   let now = 0,
     acks = 0,

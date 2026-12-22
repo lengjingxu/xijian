@@ -54,13 +54,24 @@ export function faceRevisitPlugin({
     const originalInspect = station.inspect;
     const originalPreview = station.preview;
     const byVisit = new Map();
+    let peeking = false;
+    const peekVisit = (id) => {
+      if (peeking || typeof snapshot !== "function") return null;
+      peeking = true;
+      try {
+        const view = snapshot();
+        const row = view?.tables?.find?.((item) => item.id === id);
+        return row ? visitOf(row) : null;
+      } catch {
+        return null;
+      } finally {
+        peeking = false;
+      }
+    };
     const currentVisit = (id) => {
       const job = originalInspect(id);
       if (job?.visit) return job.visit;
-      const view = typeof snapshot === "function" ? snapshot() : null;
-      const row = view?.tables?.find?.((item) => item.id === id);
-      if (row) return visitOf(row);
-      return null;
+      return peekVisit(id);
     };
     function readStored(visit) {
       if (!db) return null;
@@ -79,7 +90,7 @@ export function faceRevisitPlugin({
       db.prepare("INSERT OR REPLACE INTO table_faces VALUES(?,?)").run(visit, JSON.stringify(record));
     }
     function faceFor(id, visit) {
-      const key = visit ?? (id ? currentVisit(id) : null);
+      const key = visit ?? (id ? peekVisit(id) : null);
       if (!key) return null;
       return byVisit.get(key) || readStored(key);
     }

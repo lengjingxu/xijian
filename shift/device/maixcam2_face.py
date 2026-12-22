@@ -293,6 +293,7 @@ def main(argv=None) -> int:
     }
     busy_owned = False
     cam_closed = None
+    img = None
     try:
         busy = acquire_busy()
         busy_owned = True
@@ -303,6 +304,8 @@ def main(argv=None) -> int:
             img, info = capture_frame(args.width, args.height)
             cam_closed = info.get("camera_closed")
         base.update(info)
+        if img is None:
+            raise FaceError("no_frame", "capture returned none")
         recognizer = ensure_recognizer(args.detect_model, args.feature_model)
         labels = list(getattr(recognizer, "labels", ["unknown"]))
         base["model_input"] = {
