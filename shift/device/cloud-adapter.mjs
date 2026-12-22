@@ -6,6 +6,7 @@ export function createCloudAdapter({ tables = ["T01", "T02", "T03", "T04", "T05"
   let lastAt = 0;
   let lastDigest = null;
   const history = [];
+  const frames = new Map();
 
   function authorize(frame) {
     if (!allowed.has(frame.id)) return { allowed: false, reason: "桌号未授权" };
@@ -62,18 +63,41 @@ export function createCloudAdapter({ tables = ["T01", "T02", "T03", "T04", "T05"
       };
       const result = await run(entry, options);
       history.push({ ...entry, jpeg: undefined });
+      frames.set(entry.id, { ...entry });
       return result;
     },
     async vision(sample, key) {
       if (sample.sha && hash(sample.jpeg) !== sample.sha)
         throw Error("请求图片校验失败");
-      if (vision) return vision(sample, key);
+      if (vision) {
+        const reply = await vision(sample, key);
+        return reply;
+      }
       const { recognizeLive } = await import("./live-vision.mjs");
-      return recognizeLive(sample.jpeg, key);
+      const record = await recognizeLive(sample.jpeg, key);
+      if (record.error) return { raw: null, model: null, ms: record.ms, error: record.error };
+      return { raw: record.raw, model: record.responseModel || record.model, ms: record.ms };
+    },
+    frame(id) {
+      return frames.get(id) || null;
+    },
+    state() {
+      const tables = {};
+      for (const [id, frame] of frames) {
+        tables[id] = {
+          digest: frame.digest,
+          at: frame.at,
+          seq: frame.seq,
+          width: frame.width,
+          height: frame.height,
+          crop: frame.rect,
+          device: frame.device,
+          temperature_c: frame.telemetry?.temp_mc != null ? frame.telemetry.temp_mc / 1000 : null,
+          vision: null,
+        };
+      }
+      return { camera: "maixcam2", host: "cloud", hasKey: true, tables };
     },
     history,
-    get state() {
-      return { seq, lastAt, lastDigest };
-    },
   };
 }

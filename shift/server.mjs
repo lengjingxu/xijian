@@ -34,7 +34,7 @@ const live =
 const cloudAdapter = mode === "ingest" ? createCloudAdapter() : null;
 const modeForFloor = mode === "ingest" ? "live" : mode;
 const liveFrames = live ? (id) => live.frame(id) : null;
-execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+if (live) execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
 const service = floor(
   process.env.STORE_DB || "data/verified-" + mode + ".sqlite",
   modeForFloor,
@@ -60,7 +60,6 @@ const service = floor(
           ingest: cloudAdapter.ingest,
           vision: cloudAdapter.vision,
           key,
-          decide: async (input) => ({ raw: null, model: null, input }),
         }
       : {},
 );
@@ -156,8 +155,8 @@ const server = createServer(async (req, res) => {
         });
         return res.end(data);
       }
-      if (live && /^\/live\/frame\/T0[1-8]$/.test(url.pathname)) {
-        const frame = liveFrames(url.pathname.slice(-3));
+      if ((live || cloudAdapter) && /^\/live\/frame\/T0[1-8]$/.test(url.pathname)) {
+        const frame = live ? liveFrames(url.pathname.slice(-3)) : cloudAdapter.frame(url.pathname.slice(-3));
         if (!frame) return send({}, 404);
         res.writeHead(200, {
           "Content-Type": "image/jpeg",
@@ -172,7 +171,7 @@ const server = createServer(async (req, res) => {
         return send({
           ...service.view(),
           agentOnline: !!key,
-          camera: live ? live.state() : null,
+          camera: live ? live.state() : cloudAdapter ? cloudAdapter.state() : null,
         });
       if (
         url.pathname === "/changes" &&

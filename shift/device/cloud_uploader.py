@@ -161,6 +161,7 @@ class Uploader:
                 },
                 device=self.device_id,
             )
+            self._busy = False
             return self.upload(payload)
         finally:
             self._busy = False
