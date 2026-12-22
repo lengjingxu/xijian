@@ -78,7 +78,6 @@ test("A6/A8 stale, replayed, missing liveness, unsafe or uncalibrated regions fa
     { outOfBounds: true },
     { occluded: true },
     { overexposed: true },
-    { face: true },
     { reflection: true },
     { receipt: true },
     { privacySafe: null },
@@ -87,6 +86,10 @@ test("A6/A8 stale, replayed, missing liveness, unsafe or uncalibrated regions fa
     const input = frame(++seq, 0, bad);
     assert.ok(gate.sample(input, seq * 1000).every((row) => row.reason));
   }
+  const faceGate = createGate();
+  const faceResult = faceGate.sample(frame(0, 0, { face: true }), 0);
+  assert.equal(faceResult[0].reason, undefined);
+  assert.equal(faceResult[0].status, "baseline");
   const input = frame(++seq);
   input.regions[0].cropDigest = cropDigest(input, input.regions[0]);
   assert.equal(gate.sample(input, seq * 1000)[0].status, "baseline");

@@ -31,6 +31,7 @@ const { advice, reviews, changes, receipts, counters } = agent.inspect();
 ```
 
 - 同一设备每拍一帧，regions 是标定后互斥桌区。cells 是 0–255 灰度数组，走道不在数组内，可用 excluded 指定排除格下标。可选 frame.background 为公共背景灰度，frame.moved/globalLight 或 region.occluded/overexposed/overlap 均暂停判定。sample 只放合成样本短编号。禁止传媒体、答案和未来信息。
+- 人脸不再是隐私拦截项：按 2026-12-22 新策略，`region.face: true` 不判 `privacy`，允许本地人脸比对与保存用于回头客/二次到访提示；人脸库核心复用任务 C 的 `face-revisit.mjs`（阈值 0.72、500 访客、3 个 prototype），`face-library.mjs` 只做 JSON 持久化、档案与到访时间窗适配；离线回放 `SHIFT_FACE=1 npm run manager` 用 `offline-face.mjs` 读 `data/face-samples.json` 给 `managerView` 提供只读摘要（不派单/不关单/不改回放摘要），`privacySafe`、反光/收据、遮挡、越界与摘要校验仍保持拦截。
 - observe 只收到当前选区的合成句柄及采样标识，返回 visible、seated、remains 三值与可选 conflict。decide 只收到临时证据引用、候选 action、复查间隔 after（秒）及最少枚举和相对时间，回传三字段或等待。两者可异步。动作沿用 welcome、chase、payment、recheck，暂离用 away，离席核实用 departure。只显示宿主固定文案。
 - inspect() 和 tick 返回当前 advice、reviews、receipts、changes、counters（V/D 分计）、requests 和设备状态。卡含 adviceId、version、tableKey、cycle、occupancy、bindingRev、action、reason、evidence、expiresAt、dueAt、issueKey。已鉴权宿主调用 ack({managerRef:'m1',role:'manager',storeKey,adviceId,version,cycle,occupancy,bindingRev})。仅记幂等回执。
 

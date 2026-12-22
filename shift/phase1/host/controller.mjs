@@ -1,7 +1,7 @@
 import { managerView } from "./view.mjs";
 import { startRun } from "./runtime.mjs";
 
-export async function createController() {
+export async function createController({ faceOf, offlineFace } = {}) {
   let run,
     mode,
     start,
@@ -21,6 +21,7 @@ export async function createController() {
   async function reset() {
     pause();
     await run?.close();
+    offlineFace?.reset?.();
     run = await startRun({ interactive: true });
     try {
       start = (await run.replay.next()).now;
@@ -32,7 +33,16 @@ export async function createController() {
   }
   function view() {
     if (error) throw error;
-    return { ...managerView(run.inspect(), run.runId), mode, start };
+    const state = run.inspect();
+    offlineFace?.apply?.(state?.snapshot, state?.agent, state?.now);
+    return {
+      ...managerView(state, run.runId, {
+        faceOf: (item, snapshot, agent) =>
+          offlineFace?.resolve?.(item) ?? faceOf?.(item, snapshot, agent) ?? null,
+      }),
+      mode,
+      start,
+    };
   }
   const key = (card) => card.adviceId + "." + card.version;
   function schedule() {

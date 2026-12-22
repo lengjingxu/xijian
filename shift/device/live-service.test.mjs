@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { floor } from "../floor.mjs";
 import { deviceRegions, createLiveService } from "./live-service.mjs";
+import { createLiveFace } from "./live-face.mjs";
+import { createFaceLibrary } from "../phase1/agent/face-library.mjs";
+import { faceRevisitPlugin } from "../face-revisit.mjs";
 import { hash } from "../../edge-runtime/device.mjs";
 
 const jpeg = readFileSync(new URL("../frames/T03-left.jpg", import.meta.url));
@@ -153,4 +156,148 @@ test("实机模式默认不覆盖已有桌面选区，未授权桌号被拒绝",
     adapterFactory: fakeAdapterFactory(),
   });
   assert.rejects(() => live.capture({ id: "T01", visit: "empty:", regionVersion: "x" }), /桌号未授权/);
+});
+
+test("实机取帧自动挂人脸：识别失败/无脸/超时都降级，不阻断取帧与 review", async () => {
+  let now = Date.now();
+  let mode = "ok";
+  let calls = 0;
+  const library = createFaceLibrary({ threshold: 0.8, clock: () => now });
+  const live = createLiveService({
+    host: "10.0.0.9",
+    key: "",
+    clock: () => now,
+    adapterFactory: fakeAdapterFactory(),
+    faceRun: async (context) => {
+      calls++;
+      if (mode === "throw") throw Error("busy: existing marker");
+      if (mode === "empty") return { at: now, faces: [], summary: null };
+      return {
+        at: now,
+        faces: [{ embedding: [1, 0, 0], x: 1, y: 2, w: 10, h: 10 }],
+        summary: library.identify([1, 0, 0], { at: now, tableKey: context.id }),
+      };
+    },
+    visionRun: async () => {
+      throw Error("no key");
+    },
+  });
+  const app = floor(":memory:", "live", undefined, () => now, {
+    capture: live.capture,
+    authorize: live.authorize,
+    vision: live.vision,
+    regions: live.regions,
+    live,
+    key: "",
+    decide: async () => ({ raw: null, model: null }),
+  });
+  try {
+    const first = await app.refresh("T03");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(first.status, "offline");
+    assert.equal(live.face("T03").status, "ok");
+    assert.equal(live.state().tables.T03.face.summary.visitCount, 1);
+    assert.equal(calls, 1);
+
+    mode = "throw";
+    now += 4000;
+    const second = await app.refresh("T03");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(second.status, "offline");
+    assert.equal(live.face("T03").status, "failed");
+    assert.match(live.face("T03").error, /busy/);
+
+    mode = "empty";
+    now += 4000;
+    const third = await app.refresh("T03");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(third.status, "offline");
+    assert.equal(live.face("T03").status, "ok");
+    assert.equal(live.face("T03").summary, null);
+  } finally {
+    await app.close();
+  }
+});
+
+test("live 人脸识别按桌次/访问去重，回头客摘要投到 station result.face", async () => {
+  let now = 100000;
+  const library = createFaceLibrary({ threshold: 0.8, clock: () => now });
+  const plugin = faceRevisitPlugin({ faces: library, clock: () => now });
+  let faceCalls = 0;
+  const live = createLiveService({
+    host: "10.0.0.9",
+    key: "test-key",
+    clock: () => now,
+    adapterFactory: fakeAdapterFactory(),
+    visionRun: async () => ({
+      responseModel: "test-vision",
+      ms: 1,
+      raw: JSON.stringify({ clear: true, occupied: true, dirty: false }),
+      get facts() {
+        return { clear: true, occupied: true, dirty: false };
+      },
+    }),
+    faceRun: async (context) => {
+      faceCalls++;
+      const match = library.identify([1, 0, 0], {
+        at: now,
+        tableKey: context.id,
+        visitId: context.visit,
+      });
+      return {
+        at: now,
+        faces: [{ embedding: [1, 0, 0] }],
+        summary: { ...match, tableKey: context.id, visit: context.visit, at: now },
+      };
+    },
+    store: () => app.station,
+  });
+  const app = floor(":memory:", "live", undefined, () => now, {
+    capture: live.capture,
+    authorize: live.authorize,
+    vision: live.vision,
+    regions: live.regions,
+    live,
+    key: "test-key",
+    decide: async () => ({
+      model: "test-decide",
+      raw: JSON.stringify({ action: "monitor", reason: "正常", after: 30 }),
+    }),
+  });
+  plugin.attachStation(app.station, { snapshot: () => app.view() });
+  try {
+    const first = await app.refresh("T03");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(first.status, "ready");
+    assert.equal(faceCalls, 1);
+    let row = app.view().tables.find((item) => item.id === "T03");
+    assert.equal(row.station.result.face.visitCount, 1);
+    assert.equal(row.station.result.face.label, "新客");
+
+    now += 4000;
+    const second = await app.refresh("T03");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(second.status, "ready");
+    assert.equal(faceCalls, 2);
+    row = app.view().tables.find((item) => item.id === "T03");
+    assert.equal(row.station.result.face.visitCount, 1);
+    assert.equal(row.station.result.face.visitIncremented, false);
+  } finally {
+    await app.close();
+  }
+});
+
+test("createLiveFace 缺省降级：板端异常返回 degraded，不抛给取帧链路", async () => {
+  const library = createFaceLibrary({ threshold: 0.8 });
+  const runner = createLiveFace({
+    faces: library,
+    host: "10.0.0.9",
+    faceRunner: async () => {
+      throw Error("busy: existing marker");
+    },
+  });
+  const result = await runner.run({ id: "T03", visit: "v1" });
+  assert.equal(result.degraded, true);
+  assert.equal(result.summary, null);
+  assert.match(result.error, /busy/);
 });

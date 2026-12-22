@@ -180,6 +180,15 @@ progress::-webkit-progress-value {
   font-size: 16px;
   margin-bottom: 12px;
 }
+.face-note {
+  display: inline-block;
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: #eef6ff;
+  color: #1c4f87;
+  font-size: 13px;
+}
 .bottom {
   margin-top: 20px;
   border-top: 1px solid #e3e6ea;

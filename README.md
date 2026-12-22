@@ -31,6 +31,10 @@
 - 服务端可从环境变量 MODELBEST_API_KEY 读取鉴权信息，浏览器不会收到密钥。「重新识别」只允许已登记生成素材，发送该帧裁剪图；摘要单独发给决策模型。重新识别不改写验收基线，实时结果当前页可看。无密钥时不发云请求。
 - 源码复验使用 Node 24+、npm、Chrome、完整 FFmpeg 和 ffprobe。进入 shift，运行 npm ci、npm run build、npm test、node --test ../edge-runtime/test.mjs ../edge-runtime/*.test.mjs、node verify-review.mjs。保持服务运行时用 node review-qa.mjs 验证浏览器实际加载的字节与像素框。node qa.mjs 在独立内存/临时库中测试业务流程，固定测试事实仅用于测试。随包精简 FFmpeg 只支持生成图片的裁剪，离线查看无需重新解码。
 
+## 通讯关系与远程查看
+
+设备、Web 服务页面、PC 后台之间的完整通讯链路（MaixCAM2 经 SSH 被主机调起、Node 服务监听 127.0.0.1:5167/5181、浏览器同源访问、云端 Key 仅服务端持有、SQLite/人脸库存放位置）以及远程查看的现状与可选方案，见 [shift/docs/architecture-dataflow.md](shift/docs/architecture-dataflow.md)。默认安全边界不变：服务只监听 `127.0.0.1`，仅本机访问；远程查看优先用 SSH 隧道或 Cindy 远程电脑，不直接开放 5181。
+
 ## 松果 CAM 适配边界
 
 端侧 Host 用 store.context 定时器调 camera.fresh，向适配器请求桌号、桌次、选区、版本、上一帧时刻。适配器须提供新帧序号、拍摄时间、裁剪 JPEG 和摘要。默认离线模拟仅接纳前厅生成样本对应的精确裁剪及哈希；实机适配器经 authorize 按设备、桌号白名单、帧哈希、相机已释放和忙碌标记已清除逐帧授权，不依赖历史样本哈希。screen.inspect 读当前建议，screen.confirm 核对版本、桌次和权限，接受接待、催菜、回座、人工核对、复拍请求等，禁止直接关单。端侧单路串行、每桌至少间隔五秒取帧、全局三秒限频、相同摘要未到期不重复调用；超时、重复、乱序、业务更新前的迟到判断不得覆盖新状态。SQLite 只保留复查游标和结构化记录，断线退避最长五分钟，重启后要求新采集。没有设备适配器时不会伪造重连画面。
@@ -54,6 +58,17 @@ SHIFT_MODE=live node server.mjs  # 默认 http://127.0.0.1:5167/
 
 实机验收入口：`cd shift && source ~/.config/xijian/env.sh && node device/live-verify.mjs --table T03`（默认端口 5183）。脚本启动 live 主服务，触发一次真实取帧→授权→裁剪→视觉→决策→protect→ready，校验 `/live/frame/T03` 与 state 摘要一致，用本机 Chrome 打开界面检查帧图、建议、限频提示、1440/390/320 无横向溢出、约 35 秒内自动第二轮取帧到 ready，并把报告、裁剪图与截图写入 `shift/data/maixcam2-live/<时间戳>/`（仅本机）。单测：`cd shift && node --test device/maixcam2.test.mjs device/live-service.test.mjs`。
 
-实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。验证帧仅含桌面/床铺等无顾客场景，不保存或展示顾客人脸。受限项见下方边界说明。
+实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。
+
+## 人脸识别与回头客（2026-12-22 起）
+
+主人已拍板取消此前「不做人脸识别、未授权不采集/建库」的限制：**允许本地人脸识别、比对和保存**，用于回头客/二次到访提示与个性化接待，默认只存本地、不对外公开。`shift/phase1/agent/gate.mjs` 的 `quality()` 不再因 `region.face` 判为隐私拦截；`occluded/overexposed/overlap/outOfBounds/digest/reflection/receipt` 等质量门保持不变。
+
+- 人脸库：核心直接复用任务 C（`feat/xijian-miloco-extras`，PR #2）的 `shift/phase1/agent/face-revisit.mjs`（余弦相似度阈值 0.72、最多 500 访客、每人最多 3 个 prototype、checkpoint 往返，同 visit 不重复计次）；`shift/phase1/agent/face-library.mjs` 是其薄适配，补本地 JSON 持久化、访客档案字段（`firstVisit/lastVisit/visitCount/tables/history`）、默认 30 分钟到访时间窗去重与删除/清空接口。`identify(embedding)` 返回 `{ personId|null, score, isReturning, visitCount, label }`，`visitCount >= 2` 时 label 为「回头客 第 N 次到访」；`match/lookup` 只读查询不建档。
+- 到店接入：`shift/face-revisit.mjs` 提供可选插件 `faceRevisitPlugin({ faces })`，可把识别摘要投到 `station.inspect()` 的 `result.face` 节点（按桌次/访问 ID 防串桌）；设置 `SHIFT_FACE=1` 启动 `shift/server.mjs` 时启用，`SHIFT_MODE=live` 取帧后自动触发板端人脸识别（失败/超时/无脸/板端 busy 均降级、不阻断取帧与 review），`GET /api` 的 `face` 字段只返回摘要；默认关闭，不影响现有流程。
+- 离线 M2 回放店长端：`cd shift && SHIFT_FACE=1 npm run manager` 启用；样本默认 `shift/data/face-samples.json`（`SHIFT_FACE_SAMPLES` 可改），格式见 `shift/docs/face/README.md`。回放到达样本时间后自动识别，`managerView` 只提示「回头客 第 N 次到访」与相似度，不派单、不关单、不改回执，也不改变回放封存摘要。
+- 数据存放与删除：默认 `shift/data/faces.json`（`SHIFT_FACE_DB` 可改路径），权限 0600，不提交仓库；接口 `identify/observe/enroll/match/inspect/remove/clear/exportJSON/importJSON`。删除单个访客用 `faceLibrary.remove(personId)` 或本机 `POST /face/remove`，清空用 `faceLibrary.clear()` 或 `POST /face/clear`，备份导出用 `GET /face/export`（含原始 embedding，仅本机备份，`/api` 永不返回），或直接删除该 JSON 文件。
+- 板端能力：`shift/device/maixcam2_face.py`（沿用 `maixcam2_capture.py` 的 `O_EXCL /maixapp/modelbest/run/busy`、只删自己 PID、finally 释放、相机 `close()`），基于 `nn.FaceRecognizer`（`/root/models/yolo11s_face.mud` + `/root/models/insghtface_webface_r50.mud`）输出人脸框、label/score 与 512 维 embedding；Node 客户端 `shift/device/maixcam2-face.mjs`、`shift/device/live-face.mjs` 与验收 `shift/device/face-e2e.mjs`。
+- 详细接入、示例与删除方式见 [shift/docs/face-revisit.md](shift/docs/face-revisit.md)。测试：`cd shift && node --test phase1/agent/face-revisit.test.mjs phase1/agent/face-library.test.mjs face-revisit.test.mjs device/face.test.mjs`；板端实测 `node device/face-e2e.mjs`。
 
 旧版参考 https://openbmb.cn/docs/hardware/pineacam/introduction 和 https://openbmb.cn/docs/community/minicpm-spark-program-hardware 。实板已验证 640×480 取帧、busy 占用/释放/冲突拒绝、close 后重开、按登记选区裁剪并走 authorize 进入 station.camera，以及无密钥时 fail-closed。配置个人 MODELBEST_API_KEY 后，同一条 e2e 已跑通真实云端闭环（MiniCPM-V-4.7-35B-A3B 视觉 + MiniCPM5-15B-A2.5B 决策，station 到达 ready，端侧按证据收敛、不自动派单）。仍待独立验证：O5/预装应用同时占用时的互斥与异常释放、自动上传与遥测审计、权限撤销、帧龄和时钟回拨、持续功耗与温升、网络恢复、MAP 授权、板端原生裁剪（当前裁剪在 Mac 侧 FFmpeg）及真实门店同桌全流程试点。

@@ -25,7 +25,35 @@ function facts(item, snapshot, agent) {
     departedAt: row.departedAt,
   };
 }
-export function managerView({ now, snapshot, agent }, runId) {
+function faceSummary(item, faceOf) {
+  let raw = item?.face ?? null;
+  if (typeof faceOf === "function") {
+    try {
+      raw = faceOf(item) ?? raw;
+    } catch {
+      raw = null;
+    }
+  }
+  if (!raw || typeof raw !== "object") return undefined;
+  const score = Number.isFinite(raw.score) ? Number(Math.max(-1, Math.min(1, raw.score)).toFixed(3)) : null;
+  const out = {
+    personId: typeof raw.personId === "string" ? raw.personId : null,
+    score,
+    isReturning: !!raw.isReturning,
+    visitCount: Number.isInteger(raw.visitCount) ? raw.visitCount : 0,
+    label:
+      typeof raw.label === "string" && raw.label.trim()
+        ? raw.label.trim().slice(0, 64)
+        : raw.personId
+          ? "已识别访客"
+          : "新客",
+  };
+  if (Number.isFinite(raw.visitIncremented) || typeof raw.visitIncremented === "boolean")
+    out.visitIncremented = !!raw.visitIncremented;
+  if (typeof raw.isNew === "boolean") out.isNew = raw.isNew;
+  return out;
+}
+export function managerView({ now, snapshot, agent }, runId, { faceOf } = {}) {
   const { tables, cycles } = snapshot;
   const active = (item) => {
     const desk = tables[item.tableKey];
@@ -44,22 +72,26 @@ export function managerView({ now, snapshot, agent }, runId) {
     (item) =>
       item.audience === "manager_only" && item.expiresAt > now && active(item),
   );
-  const advice = items.map((item) => ({
-    ...pick(
-      item,
-      "adviceId version tableKey cycle occupancy bindingRev action reason createdAt expiresAt dueAt",
-    ),
-    facts: facts(item, snapshot, agent),
-    evidence: item.evidence
-      .filter((ref) => typeof ref === "string" && !ref.startsWith("fact-"))
-      .slice(-6),
-    readAt: agent.receipts.find(
-      (receipt) =>
-        receipt.managerRef === "m1" &&
-        receipt.adviceId === item.adviceId &&
-        receipt.version === item.version,
-    )?.readAt,
-  }));
+  const advice = items.map((item) => {
+    const face = faceSummary(item, (card) => faceOf?.(card, snapshot, agent));
+    return {
+      ...pick(
+        item,
+        "adviceId version tableKey cycle occupancy bindingRev action reason createdAt expiresAt dueAt",
+      ),
+      facts: facts(item, snapshot, agent),
+      ...(face ? { face } : {}),
+      evidence: item.evidence
+        .filter((ref) => typeof ref === "string" && !ref.startsWith("fact-"))
+        .slice(-6),
+      readAt: agent.receipts.find(
+        (receipt) =>
+          receipt.managerRef === "m1" &&
+          receipt.adviceId === item.adviceId &&
+          receipt.version === item.version,
+      )?.readAt,
+    };
+  });
   const reviews = agent.reviews
     .filter(active)
     .map((item) =>
