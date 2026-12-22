@@ -31,6 +31,10 @@
 - 服务端可从环境变量 MODELBEST_API_KEY 读取鉴权信息，浏览器不会收到密钥。「重新识别」只允许已登记生成素材，发送该帧裁剪图；摘要单独发给决策模型。重新识别不改写验收基线，实时结果当前页可看。无密钥时不发云请求。
 - 源码复验使用 Node 24+、npm、Chrome、完整 FFmpeg 和 ffprobe。进入 shift，运行 npm ci、npm run build、npm test、node --test ../edge-runtime/test.mjs ../edge-runtime/*.test.mjs、node verify-review.mjs。保持服务运行时用 node review-qa.mjs 验证浏览器实际加载的字节与像素框。node qa.mjs 在独立内存/临时库中测试业务流程，固定测试事实仅用于测试。随包精简 FFmpeg 只支持生成图片的裁剪，离线查看无需重新解码。
 
+## 通讯关系与远程查看
+
+设备、Web 服务页面、PC 后台之间的完整通讯链路（MaixCAM2 经 SSH 被主机调起、Node 服务监听 127.0.0.1:5167/5181、浏览器同源访问、云端 Key 仅服务端持有、SQLite/人脸库存放位置）以及远程查看的现状与可选方案，见 [shift/docs/architecture-dataflow.md](shift/docs/architecture-dataflow.md)。默认安全边界不变：服务只监听 `127.0.0.1`，仅本机访问；远程查看优先用 SSH 隧道或 Cindy 远程电脑，不直接开放 5181。
+
 ## 松果 CAM 适配边界
 
 端侧 Host 用 store.context 定时器调 camera.fresh，向适配器请求桌号、桌次、选区、版本、上一帧时刻。适配器须提供新帧序号、拍摄时间、裁剪 JPEG 和摘要。默认离线模拟仅接纳前厅生成样本对应的精确裁剪及哈希；实机适配器经 authorize 按设备、桌号白名单、帧哈希、相机已释放和忙碌标记已清除逐帧授权，不依赖历史样本哈希。screen.inspect 读当前建议，screen.confirm 核对版本、桌次和权限，接受接待、催菜、回座、人工核对、复拍请求等，禁止直接关单。端侧单路串行、每桌至少间隔五秒取帧、全局三秒限频、相同摘要未到期不重复调用；超时、重复、乱序、业务更新前的迟到判断不得覆盖新状态。SQLite 只保留复查游标和结构化记录，断线退避最长五分钟，重启后要求新采集。没有设备适配器时不会伪造重连画面。
