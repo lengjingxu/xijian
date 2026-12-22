@@ -34,6 +34,10 @@ export function createLiveService({
   clock,
   adapterFactory = createMaixcam2Adapter,
   visionRun = recognizeLive,
+  smartCrop = false,
+  detections,
+  motion,
+  decode,
 } = {}) {
   if (!host) throw Error("需要松果 CAM 地址");
   const frames = new Map(),
@@ -50,6 +54,7 @@ export function createLiveService({
     saveDir,
     tables,
     clock,
+    smartCrop,
     vision: async (sample, realKey) => {
       if (!realKey) return { raw: null, model: null, error: "MODELBEST_API_KEY 未配置" };
       const record = await visionRun(sample.jpeg, realKey);
@@ -68,7 +73,27 @@ export function createLiveService({
   });
   async function capture(request) {
     if (!allowed.has(request.id)) throw Error("桌号未授权");
-    const frame = await inner.capture(request);
+    const configured =
+      smartCrop && typeof smartCrop === "object" && !Array.isArray(smartCrop)
+        ? smartCrop
+        : {};
+    const smartSettings =
+      smartCrop === true || (smartCrop && typeof smartCrop === "object")
+        ? {
+            ...configured,
+            detections:
+              detections ??
+              request.detections ??
+              request.yolo ??
+              configured.detections ??
+              null,
+            motion: motion ?? request.motion ?? configured.motion ?? null,
+            decode: decode ?? configured.decode ?? null,
+          }
+        : smartCrop;
+    const frame = await inner.capture(
+      smartSettings ? { ...request, smartCrop: smartSettings } : request,
+    );
     frames.set(request.id, {
       jpeg: frame.jpeg,
       at: frame.at,
@@ -78,6 +103,8 @@ export function createLiveService({
       width: frame.width,
       height: frame.height,
       crop: frame.meta?.crop || null,
+      smartCrop: frame.meta?.smartCrop || null,
+      tableRect: frame.tableRect || frame.meta?.tableRect || frame.rect,
       device: frame.meta?.device || null,
       telemetry: frame.meta?.telemetry || null,
       source: frame.source || "maixcam2",
@@ -106,6 +133,8 @@ export function createLiveService({
           width: frame.width,
           height: frame.height,
           crop: frame.crop,
+          smartCrop: frame.smartCrop,
+          tableRect: frame.tableRect,
           device: frame.device,
           firmware: frame.telemetry?.firmware || null,
           temperature_c: frame.telemetry?.temp_mc_after != null ? frame.telemetry.temp_mc_after / 1000 : null,

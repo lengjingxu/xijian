@@ -33,7 +33,16 @@
 
 ## 松果 CAM 适配边界
 
-端侧 Host 用 store.context 定时器调 camera.fresh，向适配器请求桌号、桌次、选区、版本、上一帧时刻。适配器须提供新帧序号、拍摄时间、裁剪 JPEG 和摘要。默认离线模拟仅接纳前厅生成样本对应的精确裁剪及哈希；实机适配器经 authorize 按设备、桌号白名单、帧哈希、相机已释放和忙碌标记已清除逐帧授权，不依赖历史样本哈希。screen.inspect 读当前建议，screen.confirm 核对版本、桌次和权限，接受接待、催菜、回座、人工核对、复拍请求等，禁止直接关单。端侧单路串行、每桌至少间隔五秒取帧、全局三秒限频、相同摘要未到期不重复调用；超时、重复、乱序、业务更新前的迟到判断不得覆盖新状态。SQLite 只保留复查游标和结构化记录，断线退避最长五分钟，重启后要求新采集。没有设备适配器时不会伪造重连画面。
+端侧 Host 用 store.context 定时器调 camera.fresh，向适配器请求桌号、桌次、选区、版本、上一帧时刻。适配器须提供新帧序号、拍摄时间、裁剪 JPEG 和摘要。默认离线模拟仅接纳前厅生成样本对应的精确裁剪及哈希；实机适配器经 authorize 按设备、桌号白名单、帧哈希、相机已释放和忙碌标记已清除逐帧授权，不依赖历史样本哈希。screen.inspect 读当前建议，screen.confirm 核对版本、桌次和权限，接受接待、催菜、回座、人工核对、复拍请求等，禁止直接关单。
+
+多桌调度按桌独立记录 inflight/节流/下次取帧时间：单路相机采集仍经全局 FIFO 串行（同 IP 全局 3 秒、本桌 5 秒），取帧完成后的云端视觉/决策调用允许不同桌并行，互不阻塞；离线退避也按桌独立，不再有全局 pending/lastCall。超时、重复、乱序、业务更新前的迟到判断不得覆盖新状态。SQLite 只保留复查游标和结构化记录，断线退避最长五分钟，重启后要求新采集。没有设备适配器时不会伪造重连画面。
+
+工程件（`shift/smart-crop.mjs`、`shift/circuit-breaker.mjs`、`shift/semantic-dedup.mjs`）：
+- Smart Crop 为可选动态选区（有 YOLO/检测框输入时启用）：union(检测框, 运动块) → 非对称外扩 h40%/v30% → 最小面积 10%、最大面积 49%；超过上限或退化时回退整帧，返回的非整帧裁剪必须包住所有主体，无检测/运动时继续使用标定桌区 rect。
+- 云端调用熔断器四态 CLOSED / OPEN_RECOVERABLE / OPEN_CONFIG / HALF_OPEN；401/403/404/400 等配置错误与网络/超时/429/5xx 临时故障分开计数，半开探测恢复，配置变更可重置；station 的视觉与决策调用均接入。
+- 事件语义去重可选启用：默认用无外部依赖的归一化字符 bigram 哈希向量 + 余弦相似度（`semanticDedup: true`），也可由调用方注入外部 embed 函数（本机存在 `bge-small-zh-v1.5-int8.onnx` 与 tokenizer，Node 侧未安装 onnxruntime 时无需强制引入）；措辞漂移的同事件不重复 `host.screen`，不同动作照常提醒。
+
+人脸策略（2026-12-22 主人决定）：允许人脸识别与比对、允许保存本地人脸库和 embedding，用于后续判断是否二次到访/回头客及个性化接待建议；早先「未授权不采集/不保存人脸」的门槛已取消（`shift/phase1/agent/gate.mjs` 不再因 `face` 拒拍），但仍保留 privacySafe/反射/小票/遮挡等安全边界。人脸相关判断只作为店长建议，不自动派单、不直接关单/扣款。
 
 MaixCAM2 已接入实板（2026-12-21 盘点：hostname maixcam2-943c，镜像 maixcam2-2026-11-20-maixpy-v4.12.6，MaixPy 4.12.6，Python 3.13.2；板端无 Node/ffprobe，有 python3/ffmpeg/curl；屏幕 640×480）。实机采集走板端原生 MaixPy 单帧：`shift/device/maixcam2.mjs` 经 SSH 在 `/tmp/xijian-maixcam2/capture.py` 运行 `shift/device/maixcam2_capture.py`，按手册以 O_EXCL 创建 `/maixapp/modelbest/run/busy`（只删自己 PID 的标记，已有标记则拒绝且不删），相机等待 AE 稳定后抓帧、to_jpeg、close，再于 finally 确认释放并删除标记；校验板上 sha256 与返回 JPEG 一致后交给 Mac 侧 FFmpeg 裁剪。未改动 `/maixapp/modelbest` 预装目录，未调用预装应用。真实帧只有环境变量 `MODELBEST_API_KEY` 存在时才发往 MAP 视觉接口；无密钥时不发图，`station` 按设计落 offline，不伪造结果。复验：`node shift/device/maixcam2-e2e.mjs --table T03`（可加 `--reopen` 复测 close 后重开，`--local-vlm` 在板端跑 SmolVLM-256M 仅作英文能力证据），单测 `node --test shift/device/maixcam2.test.mjs`。
 
@@ -54,6 +63,6 @@ SHIFT_MODE=live node server.mjs  # 默认 http://127.0.0.1:5167/
 
 实机验收入口：`cd shift && source ~/.config/xijian/env.sh && node device/live-verify.mjs --table T03`（默认端口 5183）。脚本启动 live 主服务，触发一次真实取帧→授权→裁剪→视觉→决策→protect→ready，校验 `/live/frame/T03` 与 state 摘要一致，用本机 Chrome 打开界面检查帧图、建议、限频提示、1440/390/320 无横向溢出、约 35 秒内自动第二轮取帧到 ready，并把报告、裁剪图与截图写入 `shift/data/maixcam2-live/<时间戳>/`（仅本机）。单测：`cd shift && node --test device/maixcam2.test.mjs device/live-service.test.mjs`。
 
-实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。验证帧仅含桌面/床铺等无顾客场景，不保存或展示顾客人脸。受限项见下方边界说明。
+实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。验证帧仅含桌面/床铺等无顾客场景；按 2026-12-22 主人新决定，后续可保存本地人脸库/embedding 用于回头客识别，但仍只给店长建议。受限项见下方边界说明。
 
 旧版参考 https://openbmb.cn/docs/hardware/pineacam/introduction 和 https://openbmb.cn/docs/community/minicpm-spark-program-hardware 。实板已验证 640×480 取帧、busy 占用/释放/冲突拒绝、close 后重开、按登记选区裁剪并走 authorize 进入 station.camera，以及无密钥时 fail-closed。配置个人 MODELBEST_API_KEY 后，同一条 e2e 已跑通真实云端闭环（MiniCPM-V-4.7-35B-A3B 视觉 + MiniCPM5-15B-A2.5B 决策，station 到达 ready，端侧按证据收敛、不自动派单）。仍待独立验证：O5/预装应用同时占用时的互斥与异常释放、自动上传与遥测审计、权限撤销、帧龄和时钟回拨、持续功耗与温升、网络恢复、MAP 授权、板端原生裁剪（当前裁剪在 Mac 侧 FFmpeg）及真实门店同桌全流程试点。

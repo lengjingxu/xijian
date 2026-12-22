@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hash } from "../../edge-runtime/device.mjs";
+import { refineTableRect } from "../smart-crop.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./maixcam2_capture.py", import.meta.url));
 const BEGIN = "XIJIAN_CAPTURE_BEGIN ";
@@ -319,6 +320,119 @@ export function rectToPixels(rect, width, height) {
   ];
 }
 
+export async function resolveSmartCrop({
+  source,
+  width,
+  height,
+  tableRect,
+  smartCrop,
+  request,
+  decodeFrame = null,
+}) {
+  const baseCrop = rectToPixels(tableRect, width, height);
+  const disabled = { crop: baseCrop, rect: tableRect, tableRect, info: { enabled: false, used: false, reason: "disabled" } };
+  if (!smartCrop) return disabled;
+  const cfg = smartCrop === true ? {} : smartCrop;
+  const candidate = request.smartCrop || smartCrop;
+  let motion = [];
+  let detections = [];
+  try {
+    if (candidate && typeof candidate.decode === "function") {
+      const frames = await candidate.decode(source, request);
+      if (Array.isArray(frames) && frames.length >= 2) {
+        motion = seedMotionBlocks(frames, width, height, cfg);
+      }
+    }
+    const rawDetections = candidate?.detections;
+    detections = typeof rawDetections === "function" ? await rawDetections(source, request) : rawDetections;
+    if (!Array.isArray(detections)) detections = [];
+    if (candidate && typeof candidate.motion === "function") {
+      motion = await candidate.motion(source, request);
+      if (!Array.isArray(motion)) motion = [];
+    } else if (Array.isArray(candidate?.motion)) {
+      motion = candidate.motion;
+    }
+    const hasActivity = detections.length > 0 || motion.length > 0;
+    const result = refineTableRect({
+      tableRect,
+      detections,
+      motion,
+      width,
+      height,
+      config: cfg,
+      allowOutsideTable: !!candidate?.allowOutsideTable,
+    });
+    const useFullFrame = hasActivity && (result.reason !== "ok" || result.fullFrame);
+    const fallbackRect = useFullFrame ? [0, 0, 1, 1] : tableRect;
+    if (!result.rect || result.reason !== "ok") {
+      const fallbackCrop = useFullFrame ? [0, 0, width, height] : baseCrop;
+      return {
+        crop: fallbackCrop,
+        rect: fallbackRect,
+        tableRect,
+        info: { enabled: true, used: false, reason: result.reason || "fallback", fullFrame: useFullFrame },
+      };
+    }
+    const crop = rectToPixels(result.rect, width, height);
+    if (crop[2] <= crop[0] || crop[3] <= crop[1])
+      return {
+        crop: useFullFrame ? [0, 0, width, height] : baseCrop,
+        rect: fallbackRect,
+        tableRect,
+        info: { enabled: true, used: false, reason: "degenerate", fullFrame: useFullFrame },
+      };
+    return {
+      crop,
+      rect: result.rect,
+      tableRect,
+      info: {
+        enabled: true,
+        used: true,
+        reason: "ok",
+        areaRatio: result.areaRatio,
+        fullFrame: false,
+        detections: detections.length,
+        motion: motion.length,
+      },
+    };
+  } catch {
+    return { crop: baseCrop, rect: tableRect, tableRect, info: { enabled: true, used: false, reason: "error" } };
+  }
+}
+
+function seedMotionBlocks(frames, width, height, cfg) {
+  // Lightweight frame-difference motion blocks without extra dependencies.
+  const first = frames[0], last = frames[frames.length - 1];
+  if (!first || !last || first.length !== last.length) return [];
+  const cols = 24, rows = 18;
+  const cellW = Math.max(1, Math.floor(width / cols));
+  const cellH = Math.max(1, Math.floor(height / rows));
+  const total = cols * rows;
+  const sums = new Float64Array(total);
+  let count = 0;
+  for (let i = 0; i < first.length && i < last.length; i += 3) {
+    const pos = Math.floor(i / 3);
+    const x = pos % width, y = Math.floor(pos / width);
+    const cx = Math.min(cols - 1, Math.floor(x / cellW));
+    const cy = Math.min(rows - 1, Math.floor(y / cellH));
+    sums[cy * cols + cx] += Math.abs(first[i] - last[i]);
+    count++;
+  }
+  const mean = count ? sums.reduce((a, b) => a + b, 0) / count : 0;
+  const threshold = Math.max(18, mean * 2.2);
+  const blocks = [];
+  for (let cy = 0; cy < rows; cy++) {
+    for (let cx = 0; cx < cols; cx++) {
+      const value = sums[cy * cols + cx];
+      if (value < threshold) continue;
+      const x1 = cx * cellW, y1 = cy * cellH;
+      const x2 = Math.min(width, x1 + cellW), y2 = Math.min(height, y1 + cellH);
+      blocks.push([x1, y1, x2, y2]);
+    }
+  }
+  return blocks;
+}
+
 export function createMaixcam2Adapter({
   host,
   user = "root",
@@ -331,6 +445,7 @@ export function createMaixcam2Adapter({
   saveDir,
   tables = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08"],
   vision,
+  smartCrop,
   clock = Date.now,
 }) {
   if (!host) throw Error("需要松果 CAM 地址（--host）");
@@ -357,7 +472,15 @@ export function createMaixcam2Adapter({
         saveDir,
       });
       const received = Date.now();
-      const crop = rectToPixels(request.rect, frame.width, frame.height);
+      const cropResult = await resolveSmartCrop({
+        source: frame.jpeg,
+        width: frame.width,
+        height: frame.height,
+        tableRect: request.rect,
+        smartCrop,
+        request,
+      });
+      const crop = cropResult.crop;
       const jpeg = await cropJpeg(frame.jpeg, crop);
       const digest = hash(jpeg);
       // 用宿主墙钟毫秒起步并保持严格递增，避免服务重启后旧游标把新帧误判为旧帧。
@@ -370,7 +493,8 @@ export function createMaixcam2Adapter({
         id: request.id,
         visit: request.visit,
         regionVersion: request.regionVersion,
-        rect: request.rect,
+        rect: cropResult.rect,
+        tableRect: request.rect,
         at,
         seq,
         digest,
@@ -382,6 +506,7 @@ export function createMaixcam2Adapter({
           width: frame.width,
           height: frame.height,
           crop,
+          smartCrop: cropResult.info,
           boardCapturedAt: frame.at,
           boardSha256: frame.digest,
           hostStartedAt: started,
@@ -391,7 +516,16 @@ export function createMaixcam2Adapter({
         },
       };
       history.push({ ...entry, jpeg: undefined });
-      log.push({ event: "capture", id: request.id, seq, at, digest, crop, telemetry: frame.telemetry });
+      log.push({
+        event: "capture",
+        id: request.id,
+        seq,
+        at,
+        digest,
+        crop,
+        smartCrop: cropResult.info,
+        telemetry: frame.telemetry,
+      });
       return entry;
     },
     async authorize(frame) {

@@ -29,7 +29,8 @@ export function cropDigest(frame, region) {
 }
 
 function quality(frame, region, calibration) {
-  if (region.privacySafe !== true || region.face || region.reflection || region.receipt)
+  // 2026-12-22 主人拍板允许人脸识别与保存；人脸可见不再作为拒拍/拒推理门槛。
+  if (region.privacySafe !== true || region.reflection || region.receipt)
     return "privacy";
   if (region.occluded || region.overexposed || region.overlap || region.outOfBounds) return "obstructed";
   if (region.regionRev != null && region.regionRev !== frame.regionRev) return "region";
