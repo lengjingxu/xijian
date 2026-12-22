@@ -1,6 +1,9 @@
 import { consult, context, protect, unpack, observation } from "./agent.mjs";
 import { samples, readRecord, recognize, parse } from "./review.mjs";
 import { hash } from "../edge-runtime/device.mjs";
+import { createCircuitBreaker, CircuitState } from "./circuit-breaker.mjs";
+import { createSemanticDeduper } from "./semantic-dedup.mjs";
+
 export const visitOf = (table) =>
   String(table.arrived ?? "empty") + ":" + (table.archived || "");
 export const stamp = (table) =>
@@ -11,6 +14,14 @@ export const stamp = (table) =>
     table.edge?.rev,
     table.rect.join(","),
   ].join("/");
+
+const TERMINAL_ERRORS = ["旧帧", "只允许已授权生成选区", "标定已更新", "旧桌次、旧画面或乱序"];
+const CAMERA_INTERVAL_MS = 3000; // global same-camera-IP rate limit
+const CAMERA_TABLE_INTERVAL_MS = 5000; // each table samples at most once per 5s
+const CLOUD_INTERVAL_MS = 3000; // per-table cloud throttle
+const FRAME_MAX_AGE_MS = 15000;
+const JOB_MAX_AGE_MS = 45000;
+
 export function registerStation({
   db,
   clock,
@@ -20,7 +31,16 @@ export function registerStation({
   decide = consult,
   key = process.env.MODELBEST_API_KEY,
   authorize,
-}) {
+  semanticDedup = false,
+  semanticThreshold = 0.72,
+  semanticTtlMs = 300000,
+  breaker = null,
+  visionBreaker = null,
+  cameraIntervalMs = CAMERA_INTERVAL_MS,
+  cameraTableIntervalMs = CAMERA_TABLE_INTERVAL_MS,
+  cloudIntervalMs = CLOUD_INTERVAL_MS,
+  breakerOptions = {},
+} = {}) {
   db.exec("CREATE TABLE IF NOT EXISTS station(id TEXT PRIMARY KEY,body TEXT)");
   const read = (id) =>
     JSON.parse(
@@ -43,10 +63,6 @@ export function registerStation({
       version: stamp(row) + JSON.stringify(view.config),
     };
   };
-  let pending = false,
-    lastCall = -Infinity,
-    reading = false;
-  const nextCamera = new Map();
   const due = () =>
     db
       .prepare("SELECT id FROM station")
@@ -57,9 +73,190 @@ export function registerStation({
       ...job,
       static: false,
       result: null,
+      token: null,
       status: "refresh",
       next: clock(),
     });
+
+  // Per-table state replaces the old global pending/lastCall pair. Camera access
+  // is still serialized by the global FIFO below because the board has one camera;
+  // cloud vision/decision calls are allowed to overlap across tables.
+  const perTable = new Map();
+  const stateOf = (id) => {
+    if (!perTable.has(id)) {
+      perTable.set(id, {
+        inflight: false,
+        processing: false,
+        lastCall: -Infinity,
+        nextCamera: 0,
+      });
+    }
+    return perTable.get(id);
+  };
+
+  const cloudBreaker =
+    breaker ||
+    createCircuitBreaker({
+      clock,
+      name: "modelbest",
+      ...breakerOptions,
+    });
+  const visionCircuit =
+    visionBreaker ||
+    (breaker
+      ? breaker
+      : createCircuitBreaker({
+          clock,
+          name: "modelbest-vision",
+          ...breakerOptions,
+        }));
+  const semantic =
+    semanticDedup === true
+      ? createSemanticDeduper({
+          threshold: semanticThreshold,
+          ttlMs: semanticTtlMs,
+          clock,
+        })
+      : typeof semanticDedup === "function" ||
+          (semanticDedup && typeof semanticDedup.seen === "function")
+        ? semanticDedup
+        : null;
+
+  const captureQueue = [];
+  let capturePumping = false;
+  let lastCaptureAt = -Infinity;
+
+  function enqueueCapture(id, run, { force = false } = {}) {
+    const existing = captureQueue.find((item) => item.id === id);
+    if (existing) {
+      if (force) existing.force = true;
+      const promise = new Promise((resolve, reject) => {
+        existing.waiters.push({ resolve, reject });
+      });
+      return promise;
+    }
+    const item = { id, run, force, resolve: null, reject: null, waiters: [] };
+    const promise = new Promise((resolve, reject) => {
+      item.resolve = resolve;
+      item.reject = reject;
+    });
+    captureQueue.push(item);
+    pumpCapture().catch(() => {});
+    return promise;
+  }
+
+  async function pumpCapture() {
+    if (capturePumping) return;
+    capturePumping = true;
+    try {
+      while (captureQueue.length) {
+        const next = captureQueue[0];
+        const now = clock();
+        const state = stateOf(next.id);
+        const wait = Math.max(
+          0,
+          lastCaptureAt + cameraIntervalMs - now,
+          state.nextCamera - now,
+        );
+        if (wait > 0) {
+          await new Promise((resolve) => setTimeout(resolve, Math.min(wait, 50)));
+          continue;
+        }
+        captureQueue.shift();
+        const startedAt = clock();
+        lastCaptureAt = startedAt;
+        state.nextCamera = startedAt + cameraTableIntervalMs;
+        try {
+          const value = await next.run({ force: next.force });
+          next.resolve(value);
+          for (const waiter of next.waiters) waiter.resolve(value);
+        } catch (error) {
+          next.reject(error);
+          for (const waiter of next.waiters) waiter.reject(error);
+        }
+      }
+    } finally {
+      capturePumping = false;
+      if (captureQueue.length) pumpCapture().catch(() => {});
+    }
+  }
+
+  function circuitSnapshot(circuit) {
+    try {
+      return typeof circuit?.snapshot === "function" ? circuit.snapshot() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function runCircuit(circuit, fn) {
+    const snapshotState = circuitSnapshot(circuit);
+    if (snapshotState && snapshotState.state !== CircuitState.CLOSED) {
+      if (!circuit.tryArmProbe()) {
+        const error = Error(snapshotState.message || "云端调用已熔断");
+        error.circuit = snapshotState;
+        throw error;
+      }
+      circuit.markHalfOpen();
+      try {
+        const value = await fn();
+        circuit.recordProbeResult(true);
+        return value;
+      } catch (error) {
+        circuit.recordProbeResult(false, error);
+        if (error && typeof error === "object")
+          error.circuit = circuitSnapshot(circuit);
+        throw error;
+      }
+    }
+    circuit.beforeCall();
+    try {
+      const value = await fn();
+      circuit.recordSuccess();
+      return value;
+    } catch (error) {
+      circuit.recordFailure(error);
+      if (circuitSnapshot(circuit)?.state !== CircuitState.CLOSED && error && typeof error === "object")
+        error.circuit = circuitSnapshot(circuit);
+      throw error;
+    }
+  }
+
+  function callCircuit(circuit, fn) {
+    const snapshotState = circuitSnapshot(circuit);
+    if (snapshotState && snapshotState.state !== CircuitState.CLOSED)
+      return runCircuit(circuit, fn);
+    circuit.beforeCall();
+    let value;
+    try {
+      value = fn();
+    } catch (error) {
+      circuit.recordFailure(error);
+      if (circuitSnapshot(circuit)?.state !== CircuitState.CLOSED && error && typeof error === "object")
+        error.circuit = circuitSnapshot(circuit);
+      throw error;
+    }
+    if (value && typeof value.then === "function") {
+      return value.then(
+        (resolved) => {
+          circuit.recordSuccess();
+          return resolved;
+        },
+        (error) => {
+          circuit.recordFailure(error);
+          if (circuitSnapshot(circuit)?.state !== CircuitState.CLOSED && error && typeof error === "object")
+            error.circuit = circuitSnapshot(circuit);
+          throw error;
+        },
+      );
+    }
+    circuit.recordSuccess();
+    return value;
+  }
+
+  const runCloud = (fn) => callCircuit(cloudBreaker, fn);
+  const runVision = (fn) => callCircuit(visionCircuit, fn);
+
   function inspect(id) {
     const job = read(id);
     if (!job) return null;
@@ -69,12 +266,13 @@ export function registerStation({
       return { id, status: "offline", next: job.next };
     if (
       version !== job.version ||
-      clock() - job.at > 45000 ||
+      clock() - job.at > JOB_MAX_AGE_MS ||
       (job.status === "ready" && clock() >= job.next)
     )
       return { id, status: "refresh" };
     return job;
   }
+
   function invalidate(id) {
     const ids = id ? [id] : due().map((job) => job.id);
     for (const key of ids) {
@@ -89,6 +287,25 @@ export function registerStation({
         save({ ...job, status: "refresh", result: null, next: clock() });
     }
   }
+
+  function offlineNext(attempt, error) {
+    const circuit = error?.circuit || cloudBreaker.snapshot();
+    if (circuit && circuit.state !== CircuitState.CLOSED && circuit.nextProbeAt != null)
+      return circuit.nextProbeAt;
+    return clock() + Math.min(300000, 5000 * 2 ** (attempt - 1));
+  }
+
+  function noteFailure(error) {
+    if (!error || typeof error !== "object") return;
+    if (error.circuit) return;
+    if (/HTTP\s+\d{3}|timeout|超时|fetch failed|ECONN|ENOTFOUND|限流|熔断/i.test(String(error.message || ""))) {
+      try {
+        const snap = cloudBreaker.recordFailure(error);
+        if (snap.state !== CircuitState.CLOSED) error.circuit = snap;
+      } catch {}
+    }
+  }
+
   async function capture(frame, observe, { force = false } = {}) {
     const { id, visit, at, seq, digest } = frame,
       now = clock(),
@@ -99,15 +316,20 @@ export function registerStation({
       !Number.isSafeInteger(at) ||
       !Number.isSafeInteger(seq) ||
       at > now ||
-      now - at > 15000 ||
+      now - at > FRAME_MAX_AGE_MS ||
       at < (row.log[0]?.at || 0) ||
       !digest ||
       (prev && (seq <= prev.seq || at <= prev.at))
     )
       throw Error("旧桌次、旧画面或乱序");
-    if (pending || (!force && now - lastCall < 3000)) return { status: "limited" };
+    const state = stateOf(id);
+    if (state.inflight || (!force && now - state.lastCall < cloudIntervalMs))
+      return { status: "limited" };
     if (!force && prev?.status === "offline" && now < prev.next)
       return { status: "limited" };
+    if (prev?.digest === digest && prev.version === version && now < prev.next)
+      return { status: "unchanged" };
+
     const job = {
       id,
       visit,
@@ -119,25 +341,27 @@ export function registerStation({
       static: !!frame.static,
       status: "running",
       next: now + 30000,
+      rect: frame.rect || row.rect,
     };
-    if (prev?.digest === digest && prev.version === version && now < prev.next)
-      return { status: "unchanged" };
-    pending = true;
-    lastCall = now;
+    state.inflight = true;
     save(job);
-    function fresh() {
-      return (
-        read(id)?.seq === seq &&
-        table(id).version === version &&
-        clock() - at <= 45000
-      );
-    }
+    const fresh = () =>
+      read(id)?.seq === seq &&
+      table(id).version === version &&
+      clock() - at <= JOB_MAX_AGE_MS;
+
     try {
-      const facts = await observe(frame, row.rect);
+      let facts;
+      if (frame.providerError) {
+        const providerError = Error(frame.providerError);
+        noteFailure(providerError);
+        throw providerError;
+      }
+      facts = await runVision(() => observe(frame, job.rect));
       if (!fresh()) return { status: "stale" };
       if (!facts) throw Error("无视觉结果");
       const input = { facts, ...context(row, at, config) };
-      const answer = await decide(input, key);
+      const answer = await runCloud(() => decide(input, key));
       if (!fresh()) return { status: "stale" };
       const decision = unpack(answer.raw),
         final = protect(input, decision);
@@ -160,21 +384,52 @@ export function registerStation({
         row.paid,
         input.order?.pending,
       ].join("/");
+      let tokenOut = token;
+      let semanticMatch = null;
+      if (semantic) {
+        const eventKey = `${id}/${visit}/${final.action}`;
+        const eventText = `${final.action} ${final.title} ${final.why}`;
+        const match = semantic.seen(eventKey, eventText, {
+          now: clock(),
+          threshold: semanticThreshold,
+        });
+        const duplicateSince = prev?.semantic?.firstAt ?? prev?.at ?? at;
+        if (
+          match.duplicate &&
+          (prev?.token !== token || prev?.semantic?.text !== eventText) &&
+          clock() - duplicateSince <= semanticTtlMs
+        ) {
+          tokenOut = prev?.token || token;
+          semanticMatch = {
+            duplicate: true,
+            similarity: match.similarity,
+            matched: match.matched,
+            firstAt: duplicateSince,
+            text: eventText,
+          };
+          result.semantic = semanticMatch;
+        } else if (prev?.token === tokenOut && prev?.semantic) {
+          semanticMatch = prev.semantic;
+          result.semantic = semanticMatch;
+        }
+      }
+      state.lastCall = clock();
       const saved = save({
         ...job,
         result,
-        token,
+        token: tokenOut,
         status: "ready",
         next: clock() + final.after * 1000,
         attempt: 0,
+        ...(semanticMatch ? { semantic: semanticMatch } : {}),
       });
-      if (prev?.token !== token) {
+      if (prev?.token !== tokenOut) {
         try {
           host.screen?.({
             id,
             visit,
             version: stamp(row),
-            token,
+            token: tokenOut,
             action: final.action,
             title: final.title,
             next: saved.next,
@@ -182,103 +437,121 @@ export function registerStation({
         } catch {}
       }
       return saved;
-    } catch {
+    } catch (error) {
       if (!fresh()) return { status: "stale" };
       const attempt = (prev?.attempt || 0) + 1;
+      state.lastCall = clock();
       return save({
         ...job,
         status: "offline",
         attempt,
-        next: clock() + Math.min(300000, 5000 * 2 ** (attempt - 1)),
+        next: offlineNext(attempt, error),
+        error: error?.message || null,
+        ...(error?.circuit
+          ? { circuit: visionCircuit.snapshot?.() || cloudBreaker.snapshot?.() || null }
+          : {}),
       });
     } finally {
-      pending = false;
+      state.inflight = false;
     }
   }
-  const camera = async (id, options = {}) => {
-    const force = !!options.force;
+
+  async function captureFrame(id, { force = false } = {}) {
+    const { row, version } = table(id),
+      visit = visitOf(row);
+    const previous = read(id);
+    if (!force && previous?.status === "offline" && clock() < previous.next)
+      return null;
+    const frame = await host.capture({
+      id,
+      visit,
+      rect: row.rect,
+      allowedCrop: authorize
+        ? null
+        : samples.find((item) => item.id === "hall-" + id)?.rect,
+      regionVersion: stamp(row),
+      after: previous?.at || 0,
+    });
     if (
-      !host.capture ||
-      pending ||
-      reading ||
-      (!force &&
-        (clock() - lastCall < 3000 || clock() < (nextCamera.get(id) || 0)))
+      !frame ||
+      table(id).version !== version ||
+      frame.id !== id ||
+      frame.visit !== visit
     )
-      return;
-    reading = true;
-    nextCamera.set(id, clock() + 5000);
-    try {
-      const { row, version } = table(id),
-        visit = visitOf(row);
-      const prior = read(id);
-      if (!force && prior?.status === "offline" && clock() < prior.next) return;
-      const frame = await host.capture({
+      return null;
+    if (frame.seq <= previous?.seq || frame.at <= previous?.at) throw Error("旧帧");
+    if (frame.regionVersion !== stamp(row)) throw Error("标定已更新");
+    return { ...frame, source: frame.source || "maixcam2" };
+  }
+
+  async function processFrame(frame, id) {
+    const { row, version } = table(id),
+      visit = visitOf(row),
+      previous = read(id);
+    if (authorize) {
+      // 实机帧没有历史生成样本的哈希；由调用方按绑定设备/区域/白名单逐帧授权。
+      const check = await authorize({
+        ...frame,
         id,
         visit,
-        rect: row.rect,
-        allowedCrop: authorize
-          ? null
-          : samples.find((item) => item.id === "hall-" + id)?.rect,
-        regionVersion: stamp(row),
-        after: prior?.at || 0,
+        regionVersion: frame.regionVersion,
       });
-      if (
-        !frame ||
-        table(id).version !== version ||
-        frame.id !== id ||
-        frame.visit !== visit
-      )
-        return;
-      if (frame.seq <= prior?.seq || frame.at <= prior?.at) throw Error("旧帧");
-      if (frame.regionVersion !== stamp(row)) throw Error("标定已更新");
-      if (authorize) {
-        // 实机帧没有历史生成样本的哈希；由调用方按绑定设备/区域/白名单逐帧授权。
-        const check = await authorize({
-          ...frame,
-          id,
-          visit,
-          regionVersion: frame.regionVersion,
-        });
-        if (!check || check.allowed !== true)
-          throw Error(check?.reason || "只允许已授权生成选区");
-        const sample = {
-          id: check.sample?.id || "maixcam2-" + id,
-          sha: frame.digest,
-          rect: frame.rect,
-          jpeg: frame.jpeg,
-          ...(check.sample || {}),
-        };
-        const reply = await (host.vision || recognize)(sample, key);
-        return await capture(
-          { ...frame, source: check.source || "maixcam2" },
-          async () => observation({ ...reply, facts: parse(reply.raw) }),
-          { force },
-        );
-      }
-      const sample = samples.find(
-        (item) => item.id === "hall-" + id && item.sha === frame.digest,
+      if (!check || check.allowed !== true)
+        throw Error(check?.reason || "只允许已授权生成选区");
+      const sample = {
+        id: check.sample?.id || "maixcam2-" + id,
+        sha: frame.digest,
+        rect: frame.rect,
+        jpeg: frame.jpeg,
+        ...(check.sample || {}),
+      };
+      const reply = await runVision(() => (host.vision || recognize)(sample, key));
+      const providerError = reply?.error || (!reply?.raw ? "无视觉结果" : null);
+      return await capture(
+        { ...frame, source: check.source || "maixcam2", providerError },
+        async () => observation({ ...reply, facts: parse(reply.raw) }),
+        { force: frame.force },
       );
-      if (
-        !sample ||
-        !frame.jpeg ||
-        hash(frame.jpeg) !== sample.sha ||
-        JSON.stringify(frame.rect) !== JSON.stringify(sample.rect)
-      )
-        throw Error("只允许已授权生成选区");
-      return await capture({ ...frame, source: sample.id }, async () => {
-        const reply = await (host.vision || recognize)(sample, key);
-        return observation({ ...reply, facts: parse(reply.raw) });
-      }, { force });
+    }
+    const sample = samples.find(
+      (item) => item.id === "hall-" + id && item.sha === frame.digest,
+    );
+    if (
+      !sample ||
+      !frame.jpeg ||
+      hash(frame.jpeg) !== sample.sha ||
+      JSON.stringify(frame.rect) !== JSON.stringify(sample.rect)
+    )
+      throw Error("只允许已授权生成选区");
+    const reply = await runVision(() => (host.vision || recognize)(sample, key));
+    const providerError = reply?.error || (!reply?.raw ? "无视觉结果" : null);
+    return await capture(
+      { ...frame, source: sample.id, providerError },
+      async () => observation({ ...reply, facts: parse(reply.raw) }),
+      { force: frame.force },
+    );
+  }
+
+  const camera = async (id, options = {}) => {
+    const force = !!options.force;
+    if (!host.capture) return;
+    const now = clock();
+    const state = stateOf(id);
+    if (state.processing || state.inflight) return { status: "limited" };
+    if (!force && now - state.lastCall < cloudIntervalMs) return { status: "limited" };
+    const prior = read(id);
+    if (!force && prior?.status === "offline" && clock() < prior.next)
+      return { status: "limited" };
+    state.processing = true;
+    try {
+      const frame = await enqueueCapture(id, () => captureFrame(id, { force }), {
+        force,
+      });
+      if (!frame) return;
+      return await processFrame({ ...frame, force }, id);
     } catch (error) {
-      if (
-        [
-          "旧帧",
-          "只允许已授权生成选区",
-          "标定已更新",
-          "旧桌次、旧画面或乱序",
-        ].includes(error.message)
-      )
-        throw error;
+      if (TERMINAL_ERRORS.includes(error.message)) throw error;
+      noteFailure(error);
       const { row, version } = table(id),
         prev = read(id),
         attempt = (prev?.attempt || 0) + 1;
@@ -290,19 +563,27 @@ export function registerStation({
         seq: prev?.seq || 0,
         status: "offline",
         attempt,
-        next: clock() + Math.min(300000, 5000 * 2 ** (attempt - 1)),
+        next: offlineNext(attempt, error),
+        error: error?.message || null,
+        ...(error?.circuit
+          ? { circuit: visionCircuit.snapshot?.() || cloudBreaker.snapshot?.() || null }
+          : {}),
       });
     } finally {
-      reading = false;
+      state.processing = false;
     }
   };
+
   async function refresh(id) {
     if (!host.capture) return { status: "unsupported" };
-    if (pending || reading) return { status: "limited" };
+    const state = stateOf(id);
+    if (state.processing || state.inflight) return { status: "limited" };
     const prior = read(id);
-    if (prior && clock() - (prior.at || 0) < 3000) return { status: "limited" };
+    if (prior && clock() - (prior.at || 0) < cloudIntervalMs)
+      return { status: "limited" };
     return camera(id, { force: true });
   }
+
   async function preview(id, expected) {
     const { row } = table(id);
     if (expected !== stamp(row)) throw Error("桌况已更新");
@@ -318,10 +599,12 @@ export function registerStation({
         digest: sample.sha,
         source: sample.id,
         static: true,
+        rect: row.rect,
       },
       () => observation(record),
     );
   }
+
   function confirm(event) {
     const { row } = table(event.id);
     if (
@@ -347,30 +630,48 @@ export function registerStation({
       type: event.type,
     });
   }
+
   const timer = async () => {
-    if (pending || reading || clock() - lastCall < 3000) return;
     const now = clock();
-    for (const job of due().sort((a, b) => a.next - b.next)) {
+    const jobs = due().sort((a, b) => a.next - b.next);
+    for (const job of jobs) {
       if (job.next > now) continue;
-      if (host.capture && (nextCamera.get(job.id) || 0) <= now)
-        return camera(job.id);
+      const state = stateOf(job.id);
+      if (state.processing || state.inflight) continue;
+      if (host.capture) {
+        if (now >= state.nextCamera) {
+          camera(job.id).catch(() => {});
+        }
+        continue;
+      }
       if (
         job.static &&
         job.status === "refresh" &&
         job.version !== table(job.id).version &&
-        now - job.at < 45000 &&
+        now - job.at < JOB_MAX_AGE_MS &&
         job.visit === visitOf(table(job.id).row)
-      )
-        return preview(job.id, stamp(table(job.id).row));
+      ) {
+        await preview(job.id, stamp(table(job.id).row));
+        continue;
+      }
     }
     if (host.capture) {
-      const target = snapshot().tables.find(
-        (row) =>
-          row.arrived && !read(row.id) && now >= (nextCamera.get(row.id) || 0),
-      );
-      if (target) await camera(target.id);
+      const targets = snapshot().tables.filter((row) => {
+        const state = stateOf(row.id);
+        return (
+          row.arrived &&
+          !read(row.id) &&
+          !state.processing &&
+          !state.inflight &&
+          now >= state.nextCamera
+        );
+      });
+      for (const target of targets) {
+        camera(target.id).catch(() => {});
+      }
     }
   };
+
   host.tool("camera.fresh", camera);
   host.tool("screen.confirm", confirm);
   host.tool("screen.inspect", inspect);
@@ -378,5 +679,18 @@ export function registerStation({
     onTimer: timer,
     tools: ["camera.fresh", "screen.confirm", "screen.inspect"],
   });
-  return { preview, refresh, inspect, invalidate, capture, timer, confirm, camera };
+  return {
+    preview,
+    refresh,
+    inspect,
+    invalidate,
+    capture,
+    timer,
+    confirm,
+    camera,
+    circuit: cloudBreaker,
+    visionCircuit,
+    semantic,
+    state: (id) => stateOf(id),
+  };
 }

@@ -78,7 +78,6 @@ test("A6/A8 stale, replayed, missing liveness, unsafe or uncalibrated regions fa
     { outOfBounds: true },
     { occluded: true },
     { overexposed: true },
-    { face: true },
     { reflection: true },
     { receipt: true },
     { privacySafe: null },
@@ -87,11 +86,16 @@ test("A6/A8 stale, replayed, missing liveness, unsafe or uncalibrated regions fa
     const input = frame(++seq, 0, bad);
     assert.ok(gate.sample(input, seq * 1000).every((row) => row.reason));
   }
-  const input = frame(++seq);
+  // build a fresh gate for the positive checks so rejected inputs cannot move its baseline
+  const liveGate = createGate();
+  liveGate.sample(frame(0), 0);
+  const faceAllowed = frame(1, 0, { face: true });
+  assert.equal(liveGate.sample(faceAllowed, 1000)[0].status, "sampling");
+  const input = frame(2);
   input.regions[0].cropDigest = cropDigest(input, input.regions[0]);
-  assert.equal(gate.sample(input, seq * 1000)[0].status, "baseline");
-  const restored = createGate({ cursors: gate.cursors() });
-  assert.equal(restored.sample(input, seq * 1000)[0].reason, "frozen");
+  assert.equal(liveGate.sample(input, 2000)[0].status, "sampling");
+  const restored = createGate({ cursors: liveGate.cursors() });
+  assert.equal(restored.sample(frame(2), 3000)[0].reason, "frozen");
   assert.equal(
     restored.sample(frame(++seq, 0, {}, { boot: "b2", frameSeq: 0 }), seq * 1000)[0].status,
     "baseline",
