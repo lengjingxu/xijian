@@ -31,6 +31,8 @@ const { advice, reviews, changes, receipts, counters } = agent.inspect();
 ```
 
 - 同一设备每拍一帧，regions 是标定后互斥桌区。cells 是 0–255 灰度数组，走道不在数组内，可用 excluded 指定排除格下标。可选 frame.background 为公共背景灰度，frame.moved/globalLight 或 region.occluded/overexposed/overlap 均暂停判定。sample 只放合成样本短编号。禁止传媒体、答案和未来信息。
+- 二级视觉门（2026-12-22 起）：`visual-gate.mjs` 参考 Miloco `visual_gate.py`，对每台设备（按 `device#tableKey` 分开保存基准）维护上一窗末次被检帧，448×448 灰度、逐像素 `absdiff > 25` 的占比、默认阈值 `0.005`，首窗强制放行建立基准；宿主可传 `frame.changed / frame.visualScore`，也可让 live 服务把 `frame.gate` 写回。静帧不排 V；`busy` / `closed=false` 丢弃基准。该门是可选信号，未提供时完全沿用一期 gate。
+- 人脸策略更新：自 2026-12-22 起允许本地人脸识别、比对与本地人脸库保存，用于回头客/二次到访等个性化接待，因此 `gate.mjs` 不再把 `region.face` 当作隐私阻断；保留其他安全边界：仍只给店长建议、不派单、不直接关单/扣款，无 Key 不发图。
 - observe 只收到当前选区的合成句柄及采样标识，返回 visible、seated、remains 三值与可选 conflict。decide 只收到临时证据引用、候选 action、复查间隔 after（秒）及最少枚举和相对时间，回传三字段或等待。两者可异步。动作沿用 welcome、chase、payment、recheck，暂离用 away，离席核实用 departure。只显示宿主固定文案。
 - inspect() 和 tick 返回当前 advice、reviews、receipts、changes、counters（V/D 分计）、requests 和设备状态。卡含 adviceId、version、tableKey、cycle、occupancy、bindingRev、action、reason、evidence、expiresAt、dueAt、issueKey。已鉴权宿主调用 ack({managerRef:'m1',role:'manager',storeKey,adviceId,version,cycle,occupancy,bindingRev})。仅记幂等回执。
 

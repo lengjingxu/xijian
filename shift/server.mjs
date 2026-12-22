@@ -2,6 +2,7 @@ import { reviewRoute } from "./review-route.mjs";
 import { createServer } from "node:http";
 import { floor } from "./floor.mjs";
 import { createLiveService } from "./device/live-service.mjs";
+import { detectMaixcam2 } from "./device/maixcam2_detect.mjs";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +25,7 @@ const live =
         user: process.env.SHIFT_CAMERA_USER || "root",
         key,
         saveDir: "data/maixcam2",
+        detectRun: detectMaixcam2,
       })
     : null;
 const liveFrames = live ? (id) => live.frame(id) : null;

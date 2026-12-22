@@ -1,5 +1,6 @@
 import { consult, context, protect, unpack, observation } from "./agent.mjs";
 import { samples, readRecord, recognize, parse } from "./review.mjs";
+import { attachEvidence } from "./device/live-vision.mjs";
 import { hash } from "../edge-runtime/device.mjs";
 export const visitOf = (table) =>
   String(table.arrived ?? "empty") + ":" + (table.archived || "");
@@ -133,9 +134,13 @@ export function registerStation({
       );
     }
     try {
-      const facts = await observe(frame, row.rect);
+      const rawFacts = await observe(frame, row.rect);
       if (!fresh()) return { status: "stale" };
-      if (!facts) throw Error("无视觉结果");
+      if (!rawFacts) throw Error("无视觉结果");
+      const facts = attachEvidence(rawFacts, {
+        yolo: frame.detect || null,
+        gate: frame.gate || null,
+      });
       const input = { facts, ...context(row, at, config) };
       const answer = await decide(input, key);
       if (!fresh()) return { status: "stale" };

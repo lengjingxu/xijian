@@ -54,6 +54,17 @@ SHIFT_MODE=live node server.mjs  # 默认 http://127.0.0.1:5167/
 
 实机验收入口：`cd shift && source ~/.config/xijian/env.sh && node device/live-verify.mjs --table T03`（默认端口 5183）。脚本启动 live 主服务，触发一次真实取帧→授权→裁剪→视觉→决策→protect→ready，校验 `/live/frame/T03` 与 state 摘要一致，用本机 Chrome 打开界面检查帧图、建议、限频提示、1440/390/320 无横向溢出、约 35 秒内自动第二轮取帧到 ready，并把报告、裁剪图与截图写入 `shift/data/maixcam2-live/<时间戳>/`（仅本机）。单测：`cd shift && node --test device/maixcam2.test.mjs device/live-service.test.mjs`。
 
-实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。验证帧仅含桌面/床铺等无顾客场景，不保存或展示顾客人脸。受限项见下方边界说明。
+实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。验证帧仅含桌面/床铺等无顾客场景。自 2026-12-22 起允许本地人脸识别与本地人脸库（用于回头客/二次到访），本任务未启用该能力；仍不打印/不提交密钥、不把身份数据外发。受限项见下方边界说明。
+
+### 端侧 YOLO 粗筛与视觉门
+
+实机取帧增加两路端侧证据，均在本地完成，不改变现有取帧主链路：
+
+- 板端检测：`shift/device/maixcam2_detect.py` 复用 `maixcam2_capture.py` 的 busy 约定（O_EXCL 申请 `/maixapp/modelbest/run/busy`、只删自己 PID、finally 释放、相机 close），在相机仍打开时对稳定帧做 YOLO 检测，再交付同一帧 JPEG；`shift/device/maixcam2_detect.mjs` 经 SSH 安装/调用并校验 `sha256`、`camera_closed`、`busy_released`、`busy_exists_after`。支持 `yolo11n`（默认）与 `yolo26n`、可选 `--roi x0,y0,x1,y1` 标记是否落在桌区；输出 `objects`（label/class_id/score/x/y/w/h/roi/seen）、`detect_ms`、`scanned`、`frames`、`settle_s` 等字段。
+- 视觉门：`shift/phase1/agent/visual-gate.mjs` 参考 Miloco `visual_gate.py`，下采样到 448×448 灰度，以 `absdiff > 25` 的像素占比为变化分数，默认阈值 `0.005`；每台设备记录上一窗末次被检帧 `prev_frame` 计算跨窗变化，首窗（冷启动）强制 `changed=true` 建立基准；`busy`/`closed=false` 时丢弃基准。`live-service.mjs` 用 `decodeGray` 从 JPEG 提取灰度后调用门。
+- 接线与 protect：`live-service.mjs` 在 `capture` 后把检测摘要写入 `frame.detect`、门结果写入 `frame.gate`，并存入 `/api` 的 `camera.tables.t0x.detect/gate`；`station.mjs` 通过 `attachEvidence` 把它们挂到 `facts.yolo/facts.gate`，仅在证据存在时生效，原有模拟/回放 facts 结构不变。`agent.mjs` 的 protect 增加三条保守规则：端侧看到人但云端未确认在座 → 人工核对；端侧无人且无餐具但云端判断有残留 → 人工核对；视觉门未见变化而云端建议复查 → 人工核对（均 `dispatch:false`）。`server.mjs` 在 `SHIFT_MODE=live` 时注入 `detectRun: detectMaixcam2`；任一证据失败不阻断主取帧，无 `MODELBEST_API_KEY` 仍 fail-closed。
+- 餐具口径：YOLO 的 `bowl / cup / fork / knife / spoon / wine glass` 计为餐具，`bottle` 视为固定调味瓶不计入，避免常驻瓶导致误判“有餐具”。
+- 测试：`cd shift && npm test && npm run test:phase1 && node --test ../edge-runtime/test.mjs`；专项 `node --test device/maixcam2.test.mjs device/live-service.test.mjs phase1/agent/visual-gate.test.mjs`。2026-12-22 实板复测：`maixcam2_detect.mjs --detector yolo11n` 单帧 `detect_ms 237.71`、`camera_closed true`、`busy_released true`、`busy_exists_after false`、JPEG 66825 字节（空场景 0 框）；另一帧 `detect_ms 30.64`、`bench 0.1275`；两帧灰度门 `crossMax 0.2187`。
+- 可选后续（未启用）：按 2026-12-22 策略，可在本地保存人脸 embedding 到本地人脸库，用余弦相似度判断二次到访/回头客并提示店长个性化接待；embedding 与人脸图不出本机，仍只给店长建议，不自动派单/关单/扣款。
 
 旧版参考 https://openbmb.cn/docs/hardware/pineacam/introduction 和 https://openbmb.cn/docs/community/minicpm-spark-program-hardware 。实板已验证 640×480 取帧、busy 占用/释放/冲突拒绝、close 后重开、按登记选区裁剪并走 authorize 进入 station.camera，以及无密钥时 fail-closed。配置个人 MODELBEST_API_KEY 后，同一条 e2e 已跑通真实云端闭环（MiniCPM-V-4.7-35B-A3B 视觉 + MiniCPM5-15B-A2.5B 决策，station 到达 ready，端侧按证据收敛、不自动派单）。仍待独立验证：O5/预装应用同时占用时的互斥与异常释放、自动上传与遥测审计、权限撤销、帧龄和时钟回拨、持续功耗与温升、网络恢复、MAP 授权、板端原生裁剪（当前裁剪在 Mac 侧 FFmpeg）及真实门店同桌全流程试点。

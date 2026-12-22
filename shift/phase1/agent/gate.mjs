@@ -29,7 +29,8 @@ export function cropDigest(frame, region) {
 }
 
 function quality(frame, region, calibration) {
-  if (region.privacySafe !== true || region.face || region.reflection || region.receipt)
+  // 2026-12-22 起允许人脸识别/本地保存，face 不再阻断视觉观察。
+  if (region.privacySafe !== true || region.reflection || region.receipt)
     return "privacy";
   if (region.occluded || region.overexposed || region.overlap || region.outOfBounds) return "obstructed";
   if (region.regionRev != null && region.regionRev !== frame.regionRev) return "region";

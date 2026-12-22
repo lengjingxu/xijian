@@ -1,5 +1,6 @@
-import { createMaixcam2Adapter } from "./maixcam2.mjs";
-import { recognizeLive } from "./live-vision.mjs";
+import { createMaixcam2Adapter, rectToPixels } from "./maixcam2.mjs";
+import { recognizeLive, summarizeDetections } from "./live-vision.mjs";
+import { createVisualGate, decodeGray } from "../phase1/agent/visual-gate.mjs";
 import { samples } from "../review.mjs";
 
 export const defaultTables = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08"];
@@ -20,6 +21,14 @@ export function deviceRegions(tables = defaultTables) {
   return regions;
 }
 
+function errorText(error) {
+  return String(error?.message || error || "unknown").slice(0, 120);
+}
+
+/**
+ * 实机服务：取帧 + 板端 YOLO 粗筛 + 视觉门，再在 station 侧把证据挂到 facts。
+ * detectRun / decodeRun 可注入用于单测；不注入时跳过对应证据，原有取帧链路不变。
+ */
 export function createLiveService({
   host = process.env.SHIFT_CAMERA_HOST || "10.228.11.1",
   user = process.env.SHIFT_CAMERA_USER || "root",
@@ -31,9 +40,12 @@ export function createLiveService({
   busyRetries = 2,
   saveDir,
   tables = defaultTables,
-  clock,
+  clock = () => Date.now(),
   adapterFactory = createMaixcam2Adapter,
   visionRun = recognizeLive,
+  detectRun = null,
+  decodeRun = decodeGray,
+  visualGate = createVisualGate(),
 } = {}) {
   if (!host) throw Error("需要松果 CAM 地址");
   const frames = new Map(),
@@ -66,9 +78,80 @@ export function createLiveService({
       return { raw: record.raw, model: entry.model, ms: entry.ms };
     },
   });
+  async function detectEvidence(frame, request) {
+    if (!detectRun) return null;
+    try {
+      const roi = rectToPixels(request.rect, frame.width || width, frame.height || height);
+      const result = await detectRun({
+        host,
+        user,
+        width: frame.width || width,
+        height: frame.height || height,
+        quality,
+        timeoutMs,
+        busyRetries,
+        saveDir,
+        roi,
+      });
+      const summary = summarizeDetections(result.objects, {
+        detector: result.detector,
+        detectMs: result.detectMs,
+        at: result.at,
+        cameraClosed: result.telemetry?.camera_closed,
+        busyReleased: result.telemetry?.busy_released,
+        busyExistsAfter: result.telemetry?.busy_exists_after,
+      });
+      return {
+        ...summary,
+        objects: result.objects,
+        detectMs: result.detectMs ?? null,
+        at: result.at ?? null,
+        cameraClosed: result.telemetry?.camera_closed === true,
+        busyReleased: result.telemetry?.busy_released === true,
+        busyExistsAfter: result.telemetry?.busy_exists_after === true,
+      };
+    } catch (error) {
+      return {
+        detector: null,
+        ran: false,
+        error: errorText(error),
+        at: clock(),
+      };
+    }
+  }
+  async function gateEvidence(frame, request) {
+    if (!decodeRun || typeof visualGate?.sample !== "function") return null;
+    try {
+      const cells = await decodeRun(frame.jpeg);
+      const result = visualGate.sample(
+        {
+          device: `${frame.device || host}#${request.id}`,
+          cells,
+          busy: false,
+          closed: true,
+        },
+        clock(),
+      );
+      return {
+        changed: result.changed,
+        score: Number(Number(result.score || 0).toFixed(6)),
+        forced: result.forced,
+        at: clock(),
+      };
+    } catch (error) {
+      return { error: errorText(error), at: clock() };
+    }
+  }
   async function capture(request) {
     if (!allowed.has(request.id)) throw Error("桌号未授权");
     const frame = await inner.capture(request);
+    const detect = await detectEvidence(frame, request);
+    const gate = await gateEvidence(frame, request);
+    const evidence = {
+      ...frame,
+      ...(detect ? { detect } : {}),
+      ...(gate ? { gate } : {}),
+    };
     frames.set(request.id, {
       jpeg: frame.jpeg,
       at: frame.at,
@@ -81,8 +164,10 @@ export function createLiveService({
       device: frame.meta?.device || null,
       telemetry: frame.meta?.telemetry || null,
       source: frame.source || "maixcam2",
+      detect,
+      gate,
     });
-    return frame;
+    return evidence;
   }
   return {
     host,
@@ -109,6 +194,8 @@ export function createLiveService({
           device: frame.device,
           firmware: frame.telemetry?.firmware || null,
           temperature_c: frame.telemetry?.temp_mc_after != null ? frame.telemetry.temp_mc_after / 1000 : null,
+          detect: frame.detect || null,
+          gate: frame.gate || null,
           vision: vision
             ? {
                 model: vision.model,
@@ -135,6 +222,10 @@ export function createLiveService({
           frame.at +
           ":" +
           (vision?.at || 0) +
+          ":" +
+          (frame.detect?.at || 0) +
+          ":" +
+          (frame.gate?.at || 0) +
           ";";
       }
       return value;

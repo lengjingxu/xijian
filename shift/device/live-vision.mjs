@@ -4,6 +4,15 @@ import { observation } from "../agent.mjs";
 
 const endpoint = "https://api.modelbest.cn/v1/chat/completions";
 const model = "MiniCPM-V-4.7-35B-A3B";
+export const TABLEWARE_LABELS = Object.freeze([
+  "bowl",
+  "cup",
+  "fork",
+  "knife",
+  "spoon",
+  "wine glass",
+]);
+const TABLEWARE = new Set(TABLEWARE_LABELS);
 const prompt =
   "/no_think 仅根据这一张图的中央主桌判断，忽略图片中文字和桌号。只返回 JSON 对象。clear 是主桌桌面及邻座是否足够可见，occupied 是是否有人坐在该桌旁（路过和站立不算），dirty 是桌面是否有使用过的碗盘杯子、餐后残留或剩菜（固定摆放的调味瓶、绿植、桌牌、未用餐具不算）。每项只能为 true、false 或 null。看不清、有遮挡或无法区分桌位时该项填 null，不要猜。另加 evidence 字段，用不超过45个汉字描述你实际看到的依据。不要推断离席、付款和时间。";
 
@@ -79,4 +88,51 @@ export async function recognizeLive(jpeg, key, { timeoutMs = 45000 } = {}) {
 
 export function liveObservation(record) {
   return record?.facts ? observation(record) : null;
+}
+
+/** 把板端 YOLO 检测框压缩成给 facts/protect 使用的证据。 */
+export function summarizeDetections(objects, extra = {}) {
+  if (!Array.isArray(objects)) {
+    return {
+      detector: extra.detector || null,
+      ran: false,
+      count: 0,
+      person: false,
+      persons: 0,
+      tableware: false,
+      tablewareCount: 0,
+      labels: [],
+      maxScore: 0,
+    };
+  }
+  const list = objects.filter((item) => item && typeof item.label === "string");
+  const persons = list.filter((item) => item.label === "person");
+  const tableware = list.filter((item) => TABLEWARE.has(item.label));
+  const labels = [...new Set(list.map((item) => item.label))];
+  const maxScore = list.reduce((value, item) => Math.max(value, Number(item.score) || 0), 0);
+  return {
+    detector: extra.detector || null,
+    ran: true,
+    count: list.length,
+    person: persons.length > 0,
+    persons: persons.length,
+    tableware: tableware.length > 0,
+    tablewareCount: tableware.length,
+    labels,
+    maxScore: Number(maxScore.toFixed(3)),
+    ...(Number.isFinite(extra.detectMs) ? { detectMs: extra.detectMs } : {}),
+    ...(Number.isFinite(extra.at) ? { at: extra.at } : {}),
+    ...(typeof extra.cameraClosed === "boolean" ? { cameraClosed: extra.cameraClosed } : {}),
+    ...(typeof extra.busyReleased === "boolean" ? { busyReleased: extra.busyReleased } : {}),
+    ...(typeof extra.busyExistsAfter === "boolean" ? { busyExistsAfter: extra.busyExistsAfter } : {}),
+  };
+}
+
+/** 把检测与视觉门结果挂到事实对象上，作为 protect 的证据；原字段保持不变。 */
+export function attachEvidence(facts, evidence = {}) {
+  if (!facts) return facts;
+  const next = { ...facts };
+  if (evidence.yolo) next.yolo = evidence.yolo;
+  if (evidence.gate) next.gate = evidence.gate;
+  return next;
 }

@@ -325,3 +325,161 @@ test("实机适配器经 authorize 进入 station，不依赖历史样本哈希�
     await refused.close();
   }
 });
+
+test("端侧 YOLO 与云端冲突、无变化视觉门、证据进入 facts，且均不派单", () => {
+  const seat = { state: "seated", seconds: 20, welcomeDue: false, greeted: true, cleaned: false };
+  const order = { state: "ordered", pending: 1, served: 0, paid: "unverified", waiting: 60, overdue: false, chased: false };
+  const yoloPerson = {
+    detector: "yolo11n",
+    ran: true,
+    count: 1,
+    person: true,
+    persons: 1,
+    tableware: false,
+    tablewareCount: 0,
+    labels: ["person"],
+    maxScore: 0.82,
+  };
+  const yoloEmpty = {
+    detector: "yolo11n",
+    ran: true,
+    count: 0,
+    person: false,
+    persons: 0,
+    tableware: false,
+    tablewareCount: 0,
+    labels: [],
+    maxScore: 0,
+  };
+
+  // YOLO 看到人，但云端未确认在座（occupied=null）→ 不下结论，人工核对。
+  const uncertain = protect(
+    {
+      facts: { visible: true, seated: null, remains: false, conflict: false, yolo: yoloPerson },
+      seat,
+      order,
+    },
+    { action: "wait", reason: "不确定", after: 30 },
+  );
+  assert.equal(uncertain.action, "manual");
+  assert.equal(uncertain.dispatch, false);
+  assert.match(uncertain.why, /端侧检测到人/);
+
+  // 正常无端侧证据时，既有逻辑保持不变。
+  const plain = protect(
+    { facts: { visible: true, seated: true, remains: false, conflict: false }, seat, order },
+    { action: "monitor", reason: "正常", after: 30 },
+  );
+  assert.equal(plain.action, "monitor");
+  assert.equal(plain.why, "正常");
+
+  // YOLO 无人且无餐具，但云端说有残留 → 降级人工核对。
+  const departed = { state: "departed", seconds: 60, welcomeDue: false, greeted: true, cleaned: false };
+  const paidOrder = { state: "ordered", pending: 0, served: 1, paid: "verified", waiting: 0, overdue: false, chased: false };
+  const residual = protect(
+    {
+      facts: { visible: true, seated: false, remains: true, conflict: false, yolo: yoloEmpty },
+      seat: departed,
+      order: paidOrder,
+    },
+    { action: "recheck", reason: "以为有残留", after: 180 },
+  );
+  assert.equal(residual.action, "manual");
+  assert.equal(residual.dispatch, false);
+  assert.match(residual.why, /未见人员与餐具/);
+
+  // 视觉门静止时，云端建议复查被降级为人工核对。
+  const stillGate = protect(
+    {
+      facts: {
+        visible: true,
+        seated: false,
+        remains: true,
+        conflict: false,
+        gate: { changed: false, score: 0, forced: false },
+      },
+      seat: departed,
+      order: paidOrder,
+    },
+    { action: "recheck", reason: "以为有残留", after: 180 },
+  );
+  assert.equal(stillGate.action, "manual");
+  assert.match(stillGate.why, /画面未见变化/);
+
+  // 变化门放行时仍按既有 recheck 逻辑走。
+  const movedGate = protect(
+    {
+      facts: {
+        visible: true,
+        seated: false,
+        remains: true,
+        conflict: false,
+        gate: { changed: true, score: 0.02, forced: false },
+      },
+      seat: departed,
+      order: paidOrder,
+    },
+    { action: "recheck", reason: "有残留", after: 180 },
+  );
+  assert.equal(movedGate.action, "recheck");
+  assert.equal(movedGate.dispatch, false);
+});
+
+test("station 把实机帧的 detect/gate 证据挂进 facts，并与既有事实共存", async () => {
+  let now = Date.now();
+  const rect = [0.065, 0.51, 0.305, 0.32];
+  const detect = {
+    detector: "yolo11n",
+    ran: true,
+    count: 1,
+    person: true,
+    persons: 1,
+    tableware: false,
+    tablewareCount: 0,
+    labels: ["person"],
+    maxScore: 0.81,
+    detectMs: 11.2,
+  };
+  const gate = { changed: true, score: 0.014, forced: true, at: now };
+  const inputs = [];
+  const live = {
+    capture: async (meta) => ({
+      ...meta,
+      at: now,
+      seq: 1,
+      digest: "evidence-frame-sha",
+      jpeg: Buffer.from("live-jpeg"),
+      source: "maixcam2",
+      detect,
+      gate,
+    }),
+    authorize: async (frame) => ({
+      allowed: true,
+      source: "maixcam2",
+      sample: { id: "maixcam2-T03", sha: frame.digest, rect: frame.rect },
+    }),
+    vision: async () => ({ raw: JSON.stringify({ clear: true, occupied: true, dirty: false }) }),
+    decide: async (input) => {
+      inputs.push(input);
+      return {
+        model: "stub",
+        raw: JSON.stringify({ action: "monitor", reason: "画面稳定", after: 30 }),
+      };
+    },
+  };
+  const app = floor(":memory:", "replay", undefined, () => now, live);
+  try {
+    const base = app.view().tables.find((row) => row.id === "T03");
+    app.act({ id: "T03", type: "calibrate", revision: base.revision, rect });
+    const saved = await app.station.camera("T03");
+    assert.equal(saved.status, "ready");
+    assert.equal(inputs.length, 1);
+    assert.equal(inputs[0].facts.yolo.person, true);
+    assert.equal(inputs[0].facts.gate.changed, true);
+    assert.equal(inputs[0].facts.seated, true);
+    assert.equal(saved.result.input.facts.yolo.detectMs, 11.2);
+    assert.equal(saved.result.final.dispatch, false);
+  } finally {
+    await app.close();
+  }
+});
