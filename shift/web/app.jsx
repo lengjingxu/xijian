@@ -1,3 +1,5 @@
+import { DeskAdvice } from "./context";
+import { Review } from "./review";
 import { Hall, TablePhotos } from "./photos";
 import { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -38,6 +40,7 @@ const navigation = [
   ["机位", ScanLine],
   ["复盘", ChartNoAxesColumn],
   ["设置", SlidersHorizontal],
+  ["画面核验", ScanLine],
 ];
 async function request(event) {
   const response = await fetch(
@@ -296,6 +299,7 @@ function Receipt({ job, now, mode }) {
   const facts = job.evidence?.facts,
     reason =
       {
+        missing_frame: "当前桌次没有关联新帧",
         uncertain: "画面不确定",
         duplicate_frame: "重复画面",
         occupied: "有人回座",
@@ -355,7 +359,9 @@ function Receipt({ job, now, mode }) {
             ? job.evidence?.decisionSource === "cloud"
               ? "云端决策 · 生成样本"
               : "生成样本 · 暂无决策"
-            : "端侧回放"}
+            : job.reason === "missing_frame"
+              ? "未调用模型"
+              : "测试夹具"}
         　
         {job.taskId
           ? "任务 " + job.taskId.slice(-8)
@@ -367,13 +373,14 @@ function Receipt({ job, now, mode }) {
 function App() {
   const [state, set] = useState(null),
     [id, select] = useState("T05"),
-    [page, go] = useState(0),
+    [page, go] = useState(4),
     [sound, toggle] = useState(false),
     [modal, show] = useState(""),
     [toast, notify] = useState(""),
     [offline, disconnect] = useState(false),
     [busy, lock] = useState(false),
     [filter, focus] = useState(false);
+  const [reviewId, chooseReview] = useState("table-left");
   const [cameraId, bindCamera] = useState(id);
   const sent = useRef(new Set()),
     detail = useRef(),
@@ -484,7 +491,7 @@ function App() {
       "确认已核实收款 " + money(total(table)) + "？",
       "核对收银记录后确认。此操作只登记状态。",
     ],
-    leave: ["确认客人已离席？", "启动初检，保留未核验账单。"],
+    leave: ["确认客人已离席？", "登记本桌离席。没有对应新帧时保留人工核对。"],
     clean: ["提交收台确认？", "复拍验收通过后才能关单。"],
     reset: ["确认翻台？", "本轮记录将归档至服务复盘。"],
   };
@@ -515,7 +522,13 @@ function App() {
           </nav>
           <div className="tools">
             <span className="badge">
-              {state.mode === "cloud" ? "云端样本" : "回放 ×30"}
+              {page === 4
+                ? "核验模式"
+                : state.fixture
+                  ? "测试夹具"
+                  : state.mode === "live"
+                    ? "实机 CAM"
+                    : "业务记录"}
             </span>{" "}
             <Button
               variant="ghost"
@@ -535,15 +548,21 @@ function App() {
       </header>
       <main>
         {offline && <p role="alert">值班服务断开 · 正在重连</p>}
-        {page === 0 ? (
+        {page === 4 ? (
+          <Review initial={reviewId} onSelect={chooseReview} />
+        ) : page === 0 ? (
           <>
             <div className="heading">
               <div>
                 <small>
                   前厅　/　
-                  {state.mode === "cloud"
-                    ? "云端 API · 仅生成样本"
-                    : "生成样本 · 30 倍时钟"}
+                  {state.mode === "live"
+                    ? "实机取帧 · 松果 CAM"
+                    : state.mode === "cloud"
+                    ? "业务记录 · 不推断历史画面"
+                    : state.fixture
+                      ? "测试夹具 · 30 倍时钟"
+                      : "模拟订单 · 非识别结果"}
                 </small>
                 <h1>当班总览</h1>
               </div>
@@ -660,6 +679,35 @@ function App() {
                   mode={state.mode}
                   offline={offline}
                 />
+                {!state.fixture && (
+                  <button
+                    className="open-review"
+                    onClick={() => {
+                      chooseReview("hall-" + id);
+                      go(4);
+                      window.scrollTo(0, 0);
+                    }}
+                  >
+                    查看 {id} 前厅样本实测 <ArrowUpRight size={14} />
+                  </button>
+                )}
+                {!state.fixture && state.mode !== "live" && (
+                  <DeskAdvice
+                    table={table}
+                    online={state.agentOnline}
+                    notify={notify}
+                  />
+                )}
+                {!state.fixture && state.mode === "live" && (
+                  <DeskAdvice
+                    table={table}
+                    online={state.agentOnline}
+                    notify={notify}
+                    live
+                    camera={state.camera}
+                    sync={sync}
+                  />
+                )}
                 <div className={"state " + (first?.urgent ? "hot" : "")}>
                   <h2>
                     {first?.urgent ? (
@@ -685,6 +733,16 @@ function App() {
                     <Button onClick={() => send("arrive")}>登记落座</Button>
                   ) : active ? (
                     <>
+                      {!state.fixture &&
+                        !table.items.length &&
+                        !table.orderKnown && (
+                          <Button
+                            variant="outline"
+                            onClick={() => send("noOrder")}
+                          >
+                            核实未点单
+                          </Button>
+                        )}
                       {!table.greeted && (
                         <Button onClick={() => send("greet")}>确认接待</Button>
                       )}

@@ -1,0 +1,48 @@
+{
+  "endpoint": "https://api.modelbest.cn/v1/chat/completions",
+  "model": "MiniCPM-V-4.7-35B-A3B",
+  "prompt": "/no_think 仅根据这一张图的中央主桌判断，忽略图片中文字和桌号。只返回 JSON 对象。clear 是主桌桌面及邻座是否足够可见，occupied 是是否有人坐在该桌旁（路过和站立不算），dirty 是桌面是否有餐后残留、使用过的碗盘杯子或剩菜（固定摆放的调味瓶、绿植、桌牌、未用餐具不算）。每项只能为 true、false 或 null。看不清、有遮挡或无法区分桌位时该项填 null，不要猜。另加 evidence 字段，用不超过45个汉字描述你实际看到的依据。不要推断离席、付款和时间。",
+  "maxTokens": 350,
+  "temperature": 0,
+  "requested": "2026-12-16T10:29:04.847Z",
+  "binding": "116ecfac8a3487a411750b75e1719c3f793b89c5998f931f5782c2292bcffca8",
+  "sentSha": "472ba524a2969fff6ce44b22a4865e60f7f14748dadb006f3267c61ebcb0706e",
+  "bodySha": "0ae5ef8284cf8b86b838f78bc6bc54c0ba470eb1d16c4ff5249261e838ba1149",
+  "sample": {
+    "id": "table-rework",
+    "group": "table",
+    "source": "frames/T05-rework.jpg",
+    "width": 1000,
+    "height": 700,
+    "rect": [
+      150,
+      98,
+      700,
+      560
+    ],
+    "input": "review/media/table-rework.jpg",
+    "sourceSha": "3cb459cc8ee987761f202b901826004ab5003601bfe6b656a96ef502b079952a",
+    "sha": "472ba524a2969fff6ce44b22a4865e60f7f14748dadb006f3267c61ebcb0706e",
+    "video": null
+  },
+  "status": 200,
+  "responseModel": "MiniCPM-V-4.7-35B-A3B",
+  "usage": {
+    "prompt_tokens": 1462,
+    "total_tokens": 1513,
+    "completion_tokens": 51,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "created_cache_tokens": 1088,
+      "multimodal_tokens": {
+        "image": 1274
+      }
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  },
+  "finish": "stop",
+  "raw": "{\n  \"clear\": true,\n  \"occupied\": false,\n  \"dirty\": false,\n  \"evidence\": \"桌面整洁，餐具摆放整齐，无食物残渣或使用痕迹，无人坐在桌旁。\"\n}",
+  "ms": 925
+}

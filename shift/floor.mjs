@@ -1,16 +1,25 @@
+import { registerStation, stamp } from "./station.mjs";
 import { bindReplay, pictures, picture } from "./photos.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import { Manager } from "../edge-runtime/engine.mjs";
 import { device, roi } from "../edge-runtime/device.mjs";
 import { register } from "../edge-runtime/harness.mjs";
 import { initial, limits, update, taskTitle } from "./core.mjs";
-export function floor(path, mode, scenario, testClock) {
-  const speed = mode === "replay" ? 30 : 1;
+export function floor(path, mode, scenario, testClock, adapter = {}) {
+  const fixture = mode === "replay" && Array.isArray(scenario);
+  const speed = fixture ? 30 : 1;
   let anchor = Date.now(),
     origin = anchor;
   const clock = testClock || (() => origin + (Date.now() - anchor) * speed);
-  const source = device(mode, process.env.MODELBEST_API_KEY, scenario);
-  bindReplay(source, scenario);
+  const source = fixture
+    ? device(mode, null, scenario)
+    : {
+        mode,
+        async run() {
+          throw Error("missing_frame");
+        },
+      };
+  if (fixture) bindReplay(source, scenario);
   const manager = new Manager(path, source, clock);
   const { db } = manager,
     tools = {},
@@ -35,6 +44,19 @@ export function floor(path, mode, scenario, testClock) {
       .run(JSON.stringify(state));
   if (!db.prepare("SELECT id FROM orders").get())
     save(initial(mode === "replay", clock()));
+  if (mode === "live" && adapter.regions) {
+    for (const [id, rect] of Object.entries(adapter.regions)) {
+      const exists = db.prepare("SELECT id FROM regions WHERE id=?").get(id);
+      if (!exists)
+        manager.event({
+          id,
+          type: "calibrate",
+          eventId: randomUUID(),
+          at: clock(),
+          rect,
+        });
+    }
+  }
   const load = () =>
     JSON.parse(db.prepare("SELECT body FROM orders").get().body);
   function project(state) {
@@ -78,6 +100,7 @@ export function floor(path, mode, scenario, testClock) {
       ...state,
       mode,
       speed,
+      fixture,
       now: snap.now,
       tasks: snap.tasks,
       dispatch: false,
@@ -223,10 +246,46 @@ export function floor(path, mode, scenario, testClock) {
     }
     return external ? { ok: true } : view();
   }
+  const station = registerStation({
+    db,
+    clock,
+    snapshot: view,
+    apply: execute,
+    decide: adapter.decide,
+    key: adapter.key,
+    authorize: adapter.authorize,
+    host: {
+      tool: (name, fn) => (tools[name] = fn),
+      skill: (name, skill) => (skills[name] = skill),
+      capture: adapter.capture,
+      screen: adapter.screen,
+      vision: adapter.vision,
+    },
+  });
+  function execute(input, external = false) {
+    const res = act(input, external);
+    station.invalidate(input.type === "config" ? null : input.id);
+    return external ? res : dashboard();
+  }
+  function dashboard() {
+    const state = view();
+    for (const row of state.tables) {
+      row.version = stamp(row);
+      row.station = station.inspect(row.id);
+    }
+    return state;
+  }
+  adapter.host?.tool?.("camera.fresh", station.camera);
+  adapter.host?.tool?.("screen.confirm", station.confirm);
+  adapter.host?.tool?.("screen.inspect", station.inspect);
+  adapter.host?.skill?.("store.context", skills["store.context"]);
   let pending,
     closing = false;
   return {
-    view,
+    view: dashboard,
+    station,
+    live: adapter.live || null,
+    refresh: (id) => station.refresh(id),
     image: (request) => {
       const id = request.split("/")[2];
       if (
@@ -237,10 +296,13 @@ export function floor(path, mode, scenario, testClock) {
         return;
       return picture(manager, request);
     },
-    act,
+    act: execute,
     tick() {
       if (closing) throw Error("服务正在停止");
-      pending ??= skills["store.turnover"].onTimer().finally(() => {
+      pending ??= Promise.all([
+        skills["store.turnover"].onTimer(),
+        skills["store.context"].onTimer(),
+      ]).finally(() => {
         pending = null;
       });
       return pending;

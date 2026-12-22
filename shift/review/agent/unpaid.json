@@ -1,0 +1,37 @@
+{
+  "model": "MiniCPM5-15B-A2.5B",
+  "endpoint": "https://api.modelbest.cn/v1/chat/completions",
+  "requested": "2026-12-16T11:03:52.720Z",
+  "ms": 893,
+  "input": {
+    "facts": {
+      "visible": true,
+      "seated": false,
+      "remains": true,
+      "conflict": false
+    },
+    "seat": {
+      "state": "departed",
+      "seconds": 60,
+      "greeted": true,
+      "welcomeDue": false,
+      "task": null,
+      "cleaned": false
+    },
+    "order": {
+      "state": "ordered",
+      "pending": 0,
+      "served": 3,
+      "paid": "unverified",
+      "waiting": 0,
+      "overdue": false,
+      "chased": false
+    }
+  },
+  "requestSha": "41e928158b16ec0e963199c830b0b5bc49eded82a569641af3b9b9c7db0fc90e",
+  "instructions": "/no_think 你是前厅店长。只输出 JSON {\"action\":\"...\",\"reason\":\"40字以内引用事实\",\"after\":整数秒}。action 只能为 wait等待、manual人工核对、welcome接待、chase催菜、payment私下核款、recheck空桌复查、monitor正常观察。图像是单帧事实，不代表离席、付款或上桌。看不清或冲突选manual。seat为null或unknown或order为null选wait。order为none表示确认未点单，和null不同。有人且稳定在座，接待超时未接待选welcome；待上菜超时且未催选chase；已接待无超时选monitor。有人不能收台。无人但历史仍在席选wait，不能认定离席。已确认离席，账款待核先选payment；款已核且有残留选recheck。不可直接派单、关单或翻台。已经处理的不要重复提醒。after 取5至300，理由用中文，禁止在理由中使用英文字段名。",
+  "raw": "{\"action\":\"payment\",\"reason\":\"已确认离席且账款未核，先核款\",\"after\":60}",
+  "binding": "71ee40c74303f7418e08a95b99e0d0094e8f123768924f7be69873ce0d081fdf",
+  "id": "v1-75",
+  "imageSha": "8960aed91788884d73e4790706bbbb2ca34be064dea46428c6425ca116360a4f"
+}

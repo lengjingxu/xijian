@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>席间 · 店长值班台</title>
+    <link rel="stylesheet" href="/manager.css" />
+    <script type="module" src="/manager.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <strong
+          ><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="10" fill="#cf151c" />
+            <path
+              stroke="white"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              fill="none"
+              d="M8 8l6 6m-3-8 5 5-5 5-5-5m8 3 10 10M8 24l7-7m2-2 8-8q1 6-4 10l-3-3"
+            /></svg
+          >席间</strong
+        ><span>店长值班台</span><span class="badge">离线模拟</span
+        ><button id="logout" hidden>退出</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <p id="message" role="status">正在验证店长权限…</p>
+      <div id="workspace" hidden>
+        <section class="intro">
+          <div>
+            <p id="date"></p>
+            <h1>午市巡台 <time id="clock"></time></h1>
+          </div>
+          <div class="controls">
+            <button data-command="step">单步</button
+            ><button id="play" data-command="play">播放</button
+            ><button data-command="fast">30 倍速</button
+            ><button class="primary" data-command="next">下一条建议</button>
+          </div>
+        </section>
+        <div class="rail">
+          <progress
+            id="progress"
+            max="9000"
+            value="0"
+            aria-label="午市进度"
+          ></progress>
+          <div><span>11:00</span><b id="mode"></b><span>13:30</span></div>
+        </div>
+        <div class="layout">
+          <div>
+            <h2>当前建议 <span id="total"></span></h2>
+            <section id="advice" aria-live="polite"></section>
+            <h2>桌次概览</h2>
+            <section id="desks" class="sheet"></section>
+          </div>
+          <aside>
+            <h2>复查计时</h2>
+            <section id="reviews" class="sheet"></section>
+            <h2>最近变化</h2>
+            <section id="changes" class="sheet"></section>
+          </aside>
+        </div>
+        <footer>
+          仅向店长展示模拟事实。已阅只记回执，不会派单或改变服务状态。<button
+            data-command="restart"
+          >
+            重新开始
+          </button>
+        </footer>
+      </div>
+    </main>
+  </body>
+</html>

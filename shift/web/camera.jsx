@@ -231,12 +231,8 @@ export function CameraPanel({ state, id, select, request, sync, notify }) {
           {bound ? "已保存区域" : "保存 " + id + " 选框"}
         </Button>
         <h2>端侧 Harness</h2>
-        <p>摄像头仅供本机扫码与标定。收台检查使用白名单生成样本。</p>
-        <p>
-          {state.mode === "cloud"
-            ? "ModelBest · MiniCPM-V 35B + MiniCPM5 15B"
-            : "固定事实回放 · 无模型调用"}
-        </p>
+        <p>扫码与标定仅在本机进行。历史核验使用当时的选区。</p>
+        <p>{"本机标定 · 不上传画面"}</p>
       </aside>
     </div>
   );

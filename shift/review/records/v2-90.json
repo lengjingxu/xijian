@@ -1,0 +1,55 @@
+{
+  "endpoint": "https://api.modelbest.cn/v1/chat/completions",
+  "model": "MiniCPM-V-4.7-35B-A3B",
+  "prompt": "/no_think 仅根据这一张图的中央主桌判断，忽略图片中文字和桌号。只返回 JSON 对象。clear 是主桌桌面及邻座是否足够可见，occupied 是是否有人坐在该桌旁（路过和站立不算），dirty 是桌面是否有餐后残留、使用过的碗盘杯子或剩菜（固定摆放的调味瓶、绿植、桌牌、未用餐具不算）。每项只能为 true、false 或 null。看不清、有遮挡或无法区分桌位时该项填 null，不要猜。另加 evidence 字段，用不超过45个汉字描述你实际看到的依据。不要推断离席、付款和时间。",
+  "maxTokens": 350,
+  "temperature": 0,
+  "requested": "2026-12-16T10:29:09.260Z",
+  "binding": "6995a3e2bd9264c453c45f892002b5075fc965c940eb3dfb3a674a9195f5f902",
+  "sentSha": "06db3dda906f5c57e1f3b796f20bfb2139c3d5d28cc3b31c89e68be94ba4b37a",
+  "bodySha": "d145638b69b5625f5c6986fb1fa8f9483382aa912f10543d78c9a6a44197dd15",
+  "sample": {
+    "id": "v2-90",
+    "group": "v2",
+    "source": "review/media/v2-90.png",
+    "width": 1280,
+    "height": 720,
+    "rect": [
+      96,
+      44,
+      1088,
+      648
+    ],
+    "input": "review/media/v2-90.jpg",
+    "sourceSha": "0051445aa413ba041a5a2da1a249be7e94d6ff1f04b70a8b7ba6cebc83eaece1",
+    "sha": "06db3dda906f5c57e1f3b796f20bfb2139c3d5d28cc3b31c89e68be94ba4b37a",
+    "video": {
+      "file": "review/media/v2.mp4",
+      "sha": "b6e67e7787173fe96afb04394549775c2450b0e2ece1b9a07066f77da79d936b",
+      "index": 90,
+      "pts": 46080,
+      "timeBase": "1/15360",
+      "seconds": 3
+    }
+  },
+  "status": 200,
+  "responseModel": "MiniCPM-V-4.7-35B-A3B",
+  "usage": {
+    "prompt_tokens": 941,
+    "total_tokens": 994,
+    "completion_tokens": 53,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "created_cache_tokens": 544,
+      "multimodal_tokens": {
+        "image": 753
+      }
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  },
+  "finish": "stop",
+  "raw": "{\n  \"clear\": true,\n  \"occupied\": false,\n  \"dirty\": true,\n  \"evidence\": \"桌面有使用过的碗盘和勺子，无人就座，桌面可见但非完全整洁。\"\n}",
+  "ms": 872
+}

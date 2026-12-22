@@ -1,5 +1,7 @@
+import { reviewRoute } from "./review-route.mjs";
 import { createServer } from "node:http";
 import { floor } from "./floor.mjs";
+import { createLiveService } from "./device/live-service.mjs";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -10,13 +12,41 @@ const port = Number(process.env.PORT || 5167),
 mkdirSync("data", { recursive: true, mode: 0o700 });
 process.umask(0o077);
 const mode = process.env.SHIFT_MODE || "replay";
+if (!["replay", "cloud", "live"].includes(mode)) {
+  console.error("SHIFT_MODE 只能为 replay、cloud 或 live");
+  process.exit(1);
+}
+const key = process.env.MODELBEST_API_KEY || "";
+const live =
+  mode === "live"
+    ? createLiveService({
+        host: process.env.SHIFT_CAMERA_HOST || "10.228.11.1",
+        user: process.env.SHIFT_CAMERA_USER || "root",
+        key,
+        saveDir: "data/maixcam2",
+      })
+    : null;
+const liveFrames = live ? (id) => live.frame(id) : null;
 execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
 const service = floor(
-  process.env.STORE_DB || "data/shift-" + mode + ".sqlite",
+  process.env.STORE_DB || "data/verified-" + mode + ".sqlite",
   mode,
   mode === "replay" && process.env.SHIFT_TEST === "rework"
     ? ["dirty", "dirty", "dirty", "clean"]
-    : undefined,
+    : mode === "replay" && process.env.SHIFT_TEST === "normal"
+      ? ["dirty", "dirty", "clean"]
+      : undefined,
+  undefined,
+  live
+    ? {
+        capture: live.capture,
+        authorize: live.authorize,
+        vision: live.vision,
+        regions: live.regions,
+        live,
+        key,
+      }
+    : {},
 );
 const timer = setInterval(
   () => service.tick().catch((error) => console.error(error.message)),
@@ -39,8 +69,36 @@ const server = createServer(async (req, res) => {
       return send({ error: "仅限本机" }, 403);
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self';img-src 'self' data: blob:;style-src 'self' 'unsafe-inline';frame-ancestors 'none'",
+      "default-src 'self';connect-src 'self' blob:;img-src 'self' data: blob:;style-src 'self' 'unsafe-inline';frame-ancestors 'none'",
     );
+    if (url.pathname === "/review" || url.pathname.startsWith("/review/"))
+      return await reviewRoute(req, res, url.pathname, send);
+    if (
+      req.method === "POST" &&
+      live &&
+      /^\/live\/refresh\/T0[1-8]$/.test(url.pathname)
+    ) {
+      if (
+        req.headers.origin !== "http://" + host ||
+        req.headers["content-type"] !== "application/json"
+      )
+        return send({ error: "仅限本机界面" }, 403);
+      return send(await service.refresh(url.pathname.slice(-3)));
+    }
+    if (req.method === "POST" && /^\/assess\/T0[1-8]$/.test(url.pathname)) {
+      if (
+        !process.env.MODELBEST_API_KEY ||
+        req.headers.origin !== "http://" + host ||
+        !req.headers["x-visit"]
+      )
+        return send({}, 403);
+      return send(
+        await service.station.preview(
+          url.pathname.slice(-3),
+          req.headers["x-visit"],
+        ),
+      );
+    }
     if (req.method === "GET") {
       if (mode === "replay" && /^\/calibration\/T0[1-8]$/.test(url.pathname)) {
         const file = "frames/" + url.pathname.slice(-3) + "-left.jpg";
@@ -66,9 +124,24 @@ const server = createServer(async (req, res) => {
         });
         return res.end(data);
       }
+      if (live && /^\/live\/frame\/T0[1-8]$/.test(url.pathname)) {
+        const frame = liveFrames(url.pathname.slice(-3));
+        if (!frame) return send({}, 404);
+        res.writeHead(200, {
+          "Content-Type": "image/jpeg",
+          "Cache-Control": "private, no-store",
+          "Cross-Origin-Resource-Policy": "same-origin",
+        });
+        return res.end(frame.jpeg);
+      }
       if (url.pathname === "/health")
-        return send({ product: "shift-harness", mode });
-      if (url.pathname === "/api") return send(service.view());
+        return send({ product: "shift-vision", mode });
+      if (url.pathname === "/api")
+        return send({
+          ...service.view(),
+          agentOnline: !!key,
+          camera: live ? live.state() : null,
+        });
       if (
         url.pathname === "/changes" &&
         process.env.STORE_TOKEN &&

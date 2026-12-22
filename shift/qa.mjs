@@ -44,12 +44,17 @@ async function boot(scenario = "normal") {
     }),
   ]);
   await page.goto(base);
+  await page.getByRole("button", { name: "值班台", exact: true }).click();
   await page.waitForSelector(".seat");
 }
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 page.on("request", (request) => {
-  if (!request.url().startsWith(base) && !request.url().startsWith("data:"))
+  if (
+    !request.url().startsWith(base) &&
+    !request.url().startsWith("blob:" + base + "/") &&
+    !request.url().startsWith("data:")
+  )
     errors.push(request.url().slice(0, 70));
 });
 page.setDefaultTimeout(13000);

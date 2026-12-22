@@ -1,0 +1,48 @@
+{
+  "endpoint": "https://api.modelbest.cn/v1/chat/completions",
+  "model": "MiniCPM-V-4.7-35B-A3B",
+  "prompt": "/no_think 仅根据这一张图的中央主桌判断，忽略图片中文字和桌号。只返回 JSON 对象。clear 是主桌桌面及邻座是否足够可见，occupied 是是否有人坐在该桌旁（路过和站立不算），dirty 是桌面是否有餐后残留、使用过的碗盘杯子或剩菜（固定摆放的调味瓶、绿植、桌牌、未用餐具不算）。每项只能为 true、false 或 null。看不清、有遮挡或无法区分桌位时该项填 null，不要猜。另加 evidence 字段，用不超过45个汉字描述你实际看到的依据。不要推断离席、付款和时间。",
+  "maxTokens": 350,
+  "temperature": 0,
+  "requested": "2026-12-16T10:29:18.698Z",
+  "binding": "b1cc8f9b2d59fba884830958d97dc3aed1609a09566a121735eabb23718324ae",
+  "sentSha": "07e76708ba6a43c9eb8526f238b0dfce5cb88b19d84803e4b6494a684bfdba9c",
+  "bodySha": "6374806011600664194e59096078714151a896bbb7f20c4f3c640eb6aa2b2fc5",
+  "sample": {
+    "id": "hall-T07",
+    "group": "hall",
+    "source": "public/hall.jpg",
+    "width": 2688,
+    "height": 1536,
+    "rect": [
+      1407,
+      436,
+      680,
+      408
+    ],
+    "input": "review/media/hall-T07.jpg",
+    "sourceSha": "82da3e5dc7b542d5a440ce433068337dfcd971bb9a551d5a4ffdd0ebb3f5e418",
+    "sha": "07e76708ba6a43c9eb8526f238b0dfce5cb88b19d84803e4b6494a684bfdba9c",
+    "video": null
+  },
+  "status": 200,
+  "responseModel": "MiniCPM-V-4.7-35B-A3B",
+  "usage": {
+    "prompt_tokens": 941,
+    "total_tokens": 990,
+    "completion_tokens": 49,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "created_cache_tokens": 544,
+      "multimodal_tokens": {
+        "image": 753
+      }
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  },
+  "finish": "stop",
+  "raw": "{\n  \"clear\": true,\n  \"occupied\": false,\n  \"dirty\": false,\n  \"evidence\": \"主桌桌面整洁，无餐具或食物残留，周围无人就座。\"\n}",
+  "ms": 734
+}

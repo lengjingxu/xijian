@@ -1,0 +1,422 @@
+[
+  {
+    "id": "table-left",
+    "group": "table",
+    "source": "frames/T05-left.jpg",
+    "width": 1000,
+    "height": 700,
+    "rect": [
+      150,
+      98,
+      700,
+      560
+    ],
+    "input": "review/media/table-left.jpg",
+    "sourceSha": "349d5a7c72164bb481290fcc8e7bdf03708464907c306572f056da4587b62783",
+    "sha": "e6c837732e6dde4bb1b65d514d8e18737b7bed190aaf2e1890ba2db6ad689789",
+    "video": null
+  },
+  {
+    "id": "table-review",
+    "group": "table",
+    "source": "frames/T05-review.jpg",
+    "width": 1000,
+    "height": 700,
+    "rect": [
+      150,
+      98,
+      700,
+      560
+    ],
+    "input": "review/media/table-review.jpg",
+    "sourceSha": "29f787b07a1e3e32ca829bc0cd70be0ca8b87956a64731ec41845f5d1899126d",
+    "sha": "daf4f4f1e6067ad03ac581344e6a8cf9dd1404f54aca5f609dabda2083751c31",
+    "video": null
+  },
+  {
+    "id": "table-rework",
+    "group": "table",
+    "source": "frames/T05-rework.jpg",
+    "width": 1000,
+    "height": 700,
+    "rect": [
+      150,
+      98,
+      700,
+      560
+    ],
+    "input": "review/media/table-rework.jpg",
+    "sourceSha": "3cb459cc8ee987761f202b901826004ab5003601bfe6b656a96ef502b079952a",
+    "sha": "472ba524a2969fff6ce44b22a4865e60f7f14748dadb006f3267c61ebcb0706e",
+    "video": null
+  },
+  {
+    "id": "table-clean",
+    "group": "table",
+    "source": "frames/T05-clean.jpg",
+    "width": 1000,
+    "height": 700,
+    "rect": [
+      150,
+      98,
+      700,
+      560
+    ],
+    "input": "review/media/table-clean.jpg",
+    "sourceSha": "43d74e8a19512a5c0ad1d48aedc6e937b89c0d233df975896a2366fd63bb3633",
+    "sha": "175573f4b2443c36903ed070d6fe867126bf0784dddca4771a307d7b389f72fa",
+    "video": null
+  },
+  {
+    "id": "v2-0",
+    "group": "v2",
+    "source": "review/media/v2-0.png",
+    "width": 1280,
+    "height": 720,
+    "rect": [
+      96,
+      44,
+      1088,
+      648
+    ],
+    "input": "review/media/v2-0.jpg",
+    "sourceSha": "64ddbac65f80acb40dab92e7defbcd50ab8631ef368b0d7d5d353080180bdd06",
+    "sha": "4c8d0f46db10f562ef7704c323ccb540142b26fb4329d7b9f32634cb6d263fcd",
+    "video": {
+      "file": "review/media/v2.mp4",
+      "sha": "b6e67e7787173fe96afb04394549775c2450b0e2ece1b9a07066f77da79d936b",
+      "index": 0,
+      "pts": 0,
+      "timeBase": "1/15360",
+      "seconds": 0
+    }
+  },
+  {
+    "id": "v2-30",
+    "group": "v2",
+    "source": "review/media/v2-30.png",
+    "width": 1280,
+    "height": 720,
+    "rect": [
+      96,
+      44,
+      1088,
+      648
+    ],
+    "input": "review/media/v2-30.jpg",
+    "sourceSha": "cf677e74c9212ce777643a5b97f60617f5e98686a352a76180bef2b9a5634146",
+    "sha": "c4350a345576ab27a27d59519dd3c31bf6006be3118f39e62098405057208dbf",
+    "video": {
+      "file": "review/media/v2.mp4",
+      "sha": "b6e67e7787173fe96afb04394549775c2450b0e2ece1b9a07066f77da79d936b",
+      "index": 30,
+      "pts": 15360,
+      "timeBase": "1/15360",
+      "seconds": 1
+    }
+  },
+  {
+    "id": "v2-60",
+    "group": "v2",
+    "source": "review/media/v2-60.png",
+    "width": 1280,
+    "height": 720,
+    "rect": [
+      96,
+      44,
+      1088,
+      648
+    ],
+    "input": "review/media/v2-60.jpg",
+    "sourceSha": "d82a2cb34b43abcc25edd416f343c056e71dfc90927459728e3790d752f9b4d8",
+    "sha": "50808a74539cefe301ab6c89b8a2fb24d49c79f4390caf130e7a055e9bbb4726",
+    "video": {
+      "file": "review/media/v2.mp4",
+      "sha": "b6e67e7787173fe96afb04394549775c2450b0e2ece1b9a07066f77da79d936b",
+      "index": 60,
+      "pts": 30720,
+      "timeBase": "1/15360",
+      "seconds": 2
+    }
+  },
+  {
+    "id": "v2-90",
+    "group": "v2",
+    "source": "review/media/v2-90.png",
+    "width": 1280,
+    "height": 720,
+    "rect": [
+      96,
+      44,
+      1088,
+      648
+    ],
+    "input": "review/media/v2-90.jpg",
+    "sourceSha": "0051445aa413ba041a5a2da1a249be7e94d6ff1f04b70a8b7ba6cebc83eaece1",
+    "sha": "06db3dda906f5c57e1f3b796f20bfb2139c3d5d28cc3b31c89e68be94ba4b37a",
+    "video": {
+      "file": "review/media/v2.mp4",
+      "sha": "b6e67e7787173fe96afb04394549775c2450b0e2ece1b9a07066f77da79d936b",
+      "index": 90,
+      "pts": 46080,
+      "timeBase": "1/15360",
+      "seconds": 3
+    }
+  },
+  {
+    "id": "v2-120",
+    "group": "v2",
+    "source": "review/media/v2-120.png",
+    "width": 1280,
+    "height": 720,
+    "rect": [
+      96,
+      44,
+      1088,
+      648
+    ],
+    "input": "review/media/v2-120.jpg",
+    "sourceSha": "12d356ed3dc79f42aca39b383f56c81526d06f9a4e29e2e3313ec10a98526f72",
+    "sha": "1a86a46b6c799936e125894a5ec9a2b513870bf9a89b1ec2b54ec168e1958974",
+    "video": {
+      "file": "review/media/v2.mp4",
+      "sha": "b6e67e7787173fe96afb04394549775c2450b0e2ece1b9a07066f77da79d936b",
+      "index": 120,
+      "pts": 61440,
+      "timeBase": "1/15360",
+      "seconds": 4
+    }
+  },
+  {
+    "id": "v2-145",
+    "group": "v2",
+    "source": "review/media/v2-145.png",
+    "width": 1280,
+    "height": 720,
+    "rect": [
+      96,
+      44,
+      1088,
+      648
+    ],
+    "input": "review/media/v2-145.jpg",
+    "sourceSha": "a6ea1cb735bc3a3167113b46fbe79c0cdf182867b0cc1babca7628d8b4c98dd3",
+    "sha": "41a344e05947154deccbba7bfc15478f6c01c65cd07cac12cd86d0fb189e4ad1",
+    "video": {
+      "file": "review/media/v2.mp4",
+      "sha": "b6e67e7787173fe96afb04394549775c2450b0e2ece1b9a07066f77da79d936b",
+      "index": 145,
+      "pts": 74240,
+      "timeBase": "1/15360",
+      "seconds": 4.833333
+    }
+  },
+  {
+    "id": "v1-0",
+    "group": "v1",
+    "source": "review/media/v1-0.png",
+    "width": 1280,
+    "height": 720,
+    "rect": [
+      96,
+      44,
+      1088,
+      648
+    ],
+    "input": "review/media/v1-0.jpg",
+    "sourceSha": "1a6f4589e2e596f42c9a536dda08514b3f521c6d3f02df5107536eb8bd43d4c4",
+    "sha": "2fa6716828315242866d27c3b1597969cb5c2e0298300003dcdef2364899cb1f",
+    "video": {
+      "file": "review/media/v1.mp4",
+      "sha": "7611386f198792cdd51ff4726331e8f8c0cc464607537cd1d6fb2b7d8a0a831c",
+      "index": 0,
+      "pts": 0,
+      "timeBase": "1/15360",
+      "seconds": 0
+    }
+  },
+  {
+    "id": "v1-75",
+    "group": "v1",
+    "source": "review/media/v1-75.png",
+    "width": 1280,
+    "height": 720,
+    "rect": [
+      96,
+      44,
+      1088,
+      648
+    ],
+    "input": "review/media/v1-75.jpg",
+    "sourceSha": "48b9fbbe40e9a724fa4ef2c2bbeeabe9a6f7bf4391f3a9d998d682a680352ae9",
+    "sha": "8960aed91788884d73e4790706bbbb2ca34be064dea46428c6425ca116360a4f",
+    "video": {
+      "file": "review/media/v1.mp4",
+      "sha": "7611386f198792cdd51ff4726331e8f8c0cc464607537cd1d6fb2b7d8a0a831c",
+      "index": 75,
+      "pts": 38400,
+      "timeBase": "1/15360",
+      "seconds": 2.5
+    }
+  },
+  {
+    "id": "v1-145",
+    "group": "v1",
+    "source": "review/media/v1-145.png",
+    "width": 1280,
+    "height": 720,
+    "rect": [
+      96,
+      44,
+      1088,
+      648
+    ],
+    "input": "review/media/v1-145.jpg",
+    "sourceSha": "6e148e66eaf50fac7c5f691db1fa22513c1af6b632603a39f1de8218f699c2e6",
+    "sha": "3281274aa5ecfd569cce29bb0c23178e9a41ad2f0e02c4619a776ee6b31fcbd2",
+    "video": {
+      "file": "review/media/v1.mp4",
+      "sha": "7611386f198792cdd51ff4726331e8f8c0cc464607537cd1d6fb2b7d8a0a831c",
+      "index": 145,
+      "pts": 74240,
+      "timeBase": "1/15360",
+      "seconds": 4.833333
+    }
+  },
+  {
+    "id": "hall-T01",
+    "group": "hall",
+    "source": "public/hall.jpg",
+    "width": 2688,
+    "height": 1536,
+    "rect": [
+      498,
+      635,
+      680,
+      408
+    ],
+    "input": "review/media/hall-T01.jpg",
+    "sourceSha": "82da3e5dc7b542d5a440ce433068337dfcd971bb9a551d5a4ffdd0ebb3f5e418",
+    "sha": "5bdbdcda5a4b7eacfeaa05de77f2b127766b2ef3859350322fca2a0c6f62b89b",
+    "video": null
+  },
+  {
+    "id": "hall-T02",
+    "group": "hall",
+    "source": "public/hall.jpg",
+    "width": 2688,
+    "height": 1536,
+    "rect": [
+      692,
+      382,
+      680,
+      408
+    ],
+    "input": "review/media/hall-T02.jpg",
+    "sourceSha": "82da3e5dc7b542d5a440ce433068337dfcd971bb9a551d5a4ffdd0ebb3f5e418",
+    "sha": "d2a0dbe8c8f6d1e0ffc4732947c55c929ceb0c1b08aa3fecca0fd7c8d7f54082",
+    "video": null
+  },
+  {
+    "id": "hall-T03",
+    "group": "hall",
+    "source": "public/hall.jpg",
+    "width": 2688,
+    "height": 1536,
+    "rect": [
+      175,
+      783,
+      820,
+      492
+    ],
+    "input": "review/media/hall-T03.jpg",
+    "sourceSha": "82da3e5dc7b542d5a440ce433068337dfcd971bb9a551d5a4ffdd0ebb3f5e418",
+    "sha": "2cacf2a7f42231c82b65cf7462a68705d5ac9c06b04f95e04810aaf90ef10379",
+    "video": null
+  },
+  {
+    "id": "hall-T04",
+    "group": "hall",
+    "source": "public/hall.jpg",
+    "width": 2688,
+    "height": 1536,
+    "rect": [
+      318,
+      320,
+      680,
+      408
+    ],
+    "input": "review/media/hall-T04.jpg",
+    "sourceSha": "82da3e5dc7b542d5a440ce433068337dfcd971bb9a551d5a4ffdd0ebb3f5e418",
+    "sha": "8cbdd138b64bf0b2e369a2bd4be5b169fd39edc5db8a1eaf5761c9fb4379b97b",
+    "video": null
+  },
+  {
+    "id": "hall-T05",
+    "group": "hall",
+    "source": "public/hall.jpg",
+    "width": 2688,
+    "height": 1536,
+    "rect": [
+      1748,
+      764,
+      820,
+      492
+    ],
+    "input": "review/media/hall-T05.jpg",
+    "sourceSha": "82da3e5dc7b542d5a440ce433068337dfcd971bb9a551d5a4ffdd0ebb3f5e418",
+    "sha": "04ba222fdd7d22129ce4f58311e4b80d5fd50b1d2c1f1bd793f766116aad1dbb",
+    "video": null
+  },
+  {
+    "id": "hall-T06",
+    "group": "hall",
+    "source": "public/hall.jpg",
+    "width": 2688,
+    "height": 1536,
+    "rect": [
+      1904,
+      528,
+      680,
+      408
+    ],
+    "input": "review/media/hall-T06.jpg",
+    "sourceSha": "82da3e5dc7b542d5a440ce433068337dfcd971bb9a551d5a4ffdd0ebb3f5e418",
+    "sha": "d8ea2eef4228af4cd99a1b8f00070cd197f99e50fbae408cd7c7d0c9e513471d",
+    "video": null
+  },
+  {
+    "id": "hall-T07",
+    "group": "hall",
+    "source": "public/hall.jpg",
+    "width": 2688,
+    "height": 1536,
+    "rect": [
+      1407,
+      436,
+      680,
+      408
+    ],
+    "input": "review/media/hall-T07.jpg",
+    "sourceSha": "82da3e5dc7b542d5a440ce433068337dfcd971bb9a551d5a4ffdd0ebb3f5e418",
+    "sha": "07e76708ba6a43c9eb8526f238b0dfce5cb88b19d84803e4b6494a684bfdba9c",
+    "video": null
+  },
+  {
+    "id": "hall-T08",
+    "group": "hall",
+    "source": "public/hall.jpg",
+    "width": 2688,
+    "height": 1536,
+    "rect": [
+      1743,
+      274,
+      680,
+      408
+    ],
+    "input": "review/media/hall-T08.jpg",
+    "sourceSha": "82da3e5dc7b542d5a440ce433068337dfcd971bb9a551d5a4ffdd0ebb3f5e418",
+    "sha": "3d835c2b090e3efc1336bec4c4d7c3baf2d6de7da99d28c16a5692cd4effaa7e",
+    "video": null
+  }
+]
