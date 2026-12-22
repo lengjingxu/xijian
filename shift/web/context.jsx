@@ -46,6 +46,7 @@ function orderText(order) {
 export function Suggestion({ advice }) {
   if (!advice) return null;
   const { input, decision, final } = advice;
+  const face = advice.face;
   return (
     <>
       <div className="context-line">
@@ -70,6 +71,21 @@ export function Suggestion({ advice }) {
           </small>
         )}
       </div>
+      {face && (
+        <div className="context-line">
+          <div>
+            <small>人脸识别</small>
+            <strong>{face.label || (face.personId ? "已识别访客" : "新客")}</strong>
+          </div>
+          <div>
+            <small>访客计数</small>
+            <strong>
+              {face.isReturning ? "回头客" : face.isNew ? "首次到访" : "已建档"}
+              {" · 第 " + face.visitCount + " 次"}
+            </strong>
+          </div>
+        </div>
+      )}
     </>
   );
 }

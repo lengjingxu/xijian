@@ -4,6 +4,8 @@ import { floor } from "./floor.mjs";
 import { createLiveService } from "./device/live-service.mjs";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createFaceLibrary } from "./phase1/agent/face-library.mjs";
+import { faceRevisitPlugin } from "./face-revisit.mjs";
 
 import { execFileSync } from "node:child_process";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
@@ -48,6 +50,15 @@ const service = floor(
       }
     : {},
 );
+const faceLibrary =
+  process.env.SHIFT_FACE === "1"
+    ? createFaceLibrary({ persist: process.env.SHIFT_FACE_DB || "data/faces.json" })
+    : null;
+const faceRevisit = faceLibrary
+  ? faceRevisitPlugin({ faces: faceLibrary }).attachStation(service.station, {
+      snapshot: () => service.view(),
+    })
+  : null;
 const timer = setInterval(
   () => service.tick().catch((error) => console.error(error.message)),
   500,
@@ -141,6 +152,17 @@ const server = createServer(async (req, res) => {
           ...service.view(),
           agentOnline: !!key,
           camera: live ? live.state() : null,
+          face: faceLibrary
+            ? {
+                enabled: true,
+                visitors: faceLibrary.inspect().length,
+                current: service.view().tables.reduce((out, row) => {
+                  const face = faceRevisit?.faceOf(row.id);
+                  if (face) out[row.id] = face;
+                  return out;
+                }, {}),
+              }
+            : null,
         });
       if (
         url.pathname === "/changes" &&
