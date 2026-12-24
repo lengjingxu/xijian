@@ -30,7 +30,14 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Button } from "./button";
-import { taskTitle, alerts, status, menu, minute } from "../core.mjs";
+import {
+  taskTitle,
+  alerts,
+  status,
+  menu,
+  minute,
+  kitchenFollowup,
+} from "../core.mjs";
 import { LiveCamera } from "./live-camera";
 import { CameraPanel } from "./camera";
 const clock = (at) => new Date(at).toTimeString().slice(0, 5),
@@ -371,6 +378,49 @@ function Receipt({ job, now, mode }) {
     </section>
   );
 }
+function KitchenProgress({ table, now, config, offline }) {
+  const kitchen = kitchenFollowup(table, now, config);
+  if (!kitchen || (!kitchen.due && !kitchen.review && !kitchen.firstResolved))
+    return null;
+  const { pending, first, due, since, dueAt, review, firstResolved } = kitchen;
+  const phase = first ? "首菜" : "余菜";
+  const facts = !offline && table.station?.result?.input?.facts;
+  return (
+    <section className="kitchen-progress" aria-label="出菜跟进">
+      <div className="line">
+        <strong>订单计时 · {clock(since)} 下单</strong>
+        <span>
+          已上 {table.items.length - pending.length}/{table.items.length} 道
+        </span>
+      </div>
+      <small>
+        在席记录 {Math.floor((now - table.arrived) / minute)} 分钟 · 待上{" "}
+        {pending.length} 道
+      </small>
+      {firstResolved && <p>首菜已上，首菜提醒已解除。</p>}
+      {review && (
+        <p>
+          {clock(table.chased)} 已记录催菜 ·{" "}
+          {new Date(dueAt).toTimeString().slice(0, 8)} {phase}复查
+          {due && "到时"}
+        </p>
+      )}
+      {firstResolved && !due && <p>{clock(dueAt)} 起按余菜时限跟进。</p>}
+      {due && (
+        <>
+          <p>
+            {facts?.stable && facts.surface === "dishes"
+              ? "有菜品线索，请逐项核对送达记录。"
+              : facts?.stable
+                ? "请先到桌边核实出菜进度。"
+                : "现场证据不足，请先到桌边核实。"}
+          </p>
+          <small>催菜仅记入服务记录，不通知后厨。</small>
+        </>
+      )}
+    </section>
+  );
+}
 function App() {
   const [state, set] = useState(null),
     [id, select] = useState("T05"),
@@ -467,7 +517,7 @@ function App() {
         {
           config: "时限已保存",
           reset: "本轮已归档",
-          chase: "催菜已记录，5 分钟后复查",
+          chase: "催菜已记入服务记录",
           greet: "已记录接待",
           pay: "已记录核款",
           clean: "等待复拍结果",
@@ -531,7 +581,9 @@ function App() {
                 : state.fixture
                   ? "测试夹具"
                   : state.mode === "live"
-                    ? "实机 CAM"
+                    ? state.agentOnline
+                      ? "实机 CAM"
+                      : "订单值班"
                     : "业务记录"}
             </span>{" "}
             <Button
@@ -561,7 +613,9 @@ function App() {
                 <small>
                   前厅　/　
                   {state.mode === "live"
-                    ? "实机取帧 · 松果 CAM"
+                    ? state.agentOnline
+                      ? "实机取帧 · 松果 CAM"
+                      : "订单计时 · 未取帧"
                     : state.mode === "cloud"
                       ? "业务记录 · 不推断历史画面"
                       : state.fixture
@@ -587,7 +641,9 @@ function App() {
                 ))}
               </div>
             </div>
-            <div className="layout">
+            <div
+              className={state.mode === "live" ? "layout live-desk" : "layout"}
+            >
               <div className="stacker">
                 {state.mode !== "live" && (
                   <Hall table={table} rows={rows} pick={pick} />
@@ -673,18 +729,20 @@ function App() {
                     查看机位
                   </Button>
                 </div>
-                <TablePhotos
-                  key={
-                    id +
-                    ":" +
-                    (table.edge?.cycle || "") +
-                    ":" +
-                    (table.edge?.rev || 0)
-                  }
-                  table={table}
-                  mode={state.mode}
-                  offline={offline}
-                />
+                {state.mode !== "live" && (
+                  <TablePhotos
+                    key={
+                      id +
+                      ":" +
+                      (table.edge?.cycle || "") +
+                      ":" +
+                      (table.edge?.rev || 0)
+                    }
+                    table={table}
+                    mode={state.mode}
+                    offline={offline}
+                  />
+                )}
                 {!state.fixture && state.mode !== "live" && (
                   <button
                     className="open-review"
@@ -731,6 +789,7 @@ function App() {
                         : ""}
                   </span>
                 </div>
+                <KitchenProgress {...{ table, now, config, offline }} />
                 {table.edge && (
                   <Receipt job={table.edge} now={now} mode={state.mode} />
                 )}{" "}
@@ -753,7 +812,12 @@ function App() {
                         <Button onClick={() => send("greet")}>确认接待</Button>
                       )}
                       {first?.code === "kitchen" && (
-                        <Button onClick={() => send("chase")}>记录催菜</Button>
+                        <Button
+                          disabled={busy || offline}
+                          onClick={() => send("chase")}
+                        >
+                          记录催菜
+                        </Button>
                       )}
                       {!table.paid && (
                         <Button

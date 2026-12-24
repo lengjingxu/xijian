@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   apply,
   alerts,
+  kitchenFollowup,
   sample,
   minute,
   tables,
@@ -124,6 +125,46 @@ test("首菜和余菜分开，加菜按自己的下单时间计时", () => {
     apply(row, { type: "serve", index }, now + 3 * minute);
   apply(row, { type: "order", items: sample }, now + 4 * minute);
   assert.deepEqual(alerts(row, now + 23 * minute), []);
+});
+test("首菜跟进五分钟只记一次，到时复查使用一个新的提醒标识", () => {
+  const table = initial(true, now).tables[2];
+  const original = alerts(table, now)[0];
+  apply(table, { type: "chase" }, now);
+  const due = now + 5 * minute;
+  assert.equal(kitchenFollowup(table, now).dueAt, due);
+  assert.deepEqual(alerts(table, due - 1), []);
+  const saved = structuredClone(table);
+  assert.throws(() => apply(table, { type: "chase" }, due - 1));
+  assert.deepEqual(table, saved);
+  const [review] = alerts(table, due);
+  assert.equal(review.title, "首菜超时");
+  assert.notEqual(review.key, original.key);
+  assert.equal(review.key, alerts(table, due + 1000)[0].key);
+  assert.equal(table.log.filter((event) => event.text.startsWith("已催菜")).length, 1);
+  apply(table, { type: "chase" }, due);
+  assert.deepEqual(alerts(table, due), []);
+});
+test("中途上了一道就结束首菜复查，余菜遵守自己的时限和上次跟进间隔", () => {
+  const table = initial(true, now).tables[2];
+  const config = { first: 12, dish: 25 };
+  apply(table, { type: "chase" }, now, config);
+  apply(table, { type: "serve", index: 1 }, now + minute, config);
+  const at = now + 5 * minute;
+  const follow = kitchenFollowup(table, at, config);
+  assert.equal(follow.firstResolved, true);
+  assert.equal(follow.review, false);
+  assert.equal(follow.pending.length, 2);
+  assert.equal(follow.dueAt, now + 7 * minute);
+  assert.deepEqual(alerts(table, at, config), []);
+  assert.throws(() => apply(table, { type: "chase" }, at, config));
+  const [rest] = alerts(table, follow.dueAt, config);
+  assert.equal(rest.title, "余菜超时");
+  assert.equal(rest.detail, [sample[0].name, sample[2].name].join("、"));
+  assert.deepEqual(alerts(table, at - 1), []);
+  assert.equal(alerts(table, at)[0].title, "余菜超时");
+  for (const index of [0, 2]) apply(table, { type: "serve", index }, at);
+  assert.equal(kitchenFollowup(table, at), null);
+  assert.deepEqual(alerts(table, at + 60 * minute), []);
 });
 test("未核款不播账单，不允许翻台，重复操作不改下一桌", async () => {
   const { app, act, row, at } = setup("T08");
