@@ -63,6 +63,8 @@ SHIFT_MODE=live node server.mjs  # 默认 http://127.0.0.1:5167/
 - 在 shift 运行 `npm test`、`npm run build`、`npm run qa:live-offline`。离线 UI 可追加 `-- 基准帧.jpg 复核帧.jpg`，输入仅用于测试，模拟相机元数据、视觉与决策，固定测试框不用于生产。该测试通过浏览器拦截请求，无需启动服务。
 - 仅在获得设备独占和付费许可后运行 `node device/live-verify.mjs --table T03`。使用空闲端口与独立测试库，在终端提示的本机页面手动完成标定和授权，脚本会触发真实调用并保存裁图、界面截图与报告。以下旧报告只说明旧版本行为。
 
-实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。验证帧仅含桌面/床铺等无顾客场景，不保存或展示顾客人脸。受限项见下方边界说明。
+实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。验证帧仅含桌面/床铺等无顾客场景。受限项见下方边界说明。
+
+人脸策略（2026-12-22 起）：取消此前「不做人脸识别」「未授权不采集」限制；允许本地人脸识别、比对与保存，用于回头客/二次到访与个性化接待建议（默认只存本地，不对外公开）；仍只给店长建议、不派单、不直接关单/扣款。相关边界见 `.cindy-face-policy.md` 与 `shift/docs/miloco-reference.md`。
 
 旧版参考 https://openbmb.cn/docs/hardware/pineacam/introduction 和 https://openbmb.cn/docs/community/minicpm-spark-program-hardware 。实板已验证 640×480 取帧、busy 占用/释放/冲突拒绝、close 后重开、按登记选区裁剪并走 authorize 进入 station.camera，以及无密钥时 fail-closed。配置个人 MODELBEST_API_KEY 后，同一条 e2e 已跑通真实云端闭环（MiniCPM-V-4.7-35B-A3B 视觉 + MiniCPM5-15B-A2.5B 决策，station 到达 ready，端侧按证据收敛、不自动派单）。仍待独立验证：O5/预装应用同时占用时的互斥与异常释放、自动上传与遥测审计、权限撤销、帧龄和时钟回拨、持续功耗与温升、网络恢复、MAP 授权、板端原生裁剪（当前裁剪在 Mac 侧 FFmpeg）及真实门店同桌全流程试点。
