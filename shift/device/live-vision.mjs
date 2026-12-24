@@ -1,11 +1,20 @@
 import { hash } from "../../edge-runtime/device.mjs";
 import { parse } from "../review.mjs";
+import { liveFacts, validEvidence } from "./live-evidence.mjs";
 import { observation } from "../agent.mjs";
 
 const endpoint = "https://api.modelbest.cn/v1/chat/completions";
 const model = "MiniCPM-V-4.7-35B-A3B";
-const prompt =
-  "/no_think 仅根据这一张图的中央主桌判断，忽略图片中文字和桌号。只返回 JSON 对象。clear 是主桌桌面及邻座是否足够可见，occupied 是是否有人坐在该桌旁（路过和站立不算），dirty 是桌面是否有使用过的碗盘杯子、餐后残留或剩菜（固定摆放的调味瓶、绿植、桌牌、未用餐具不算）。每项只能为 true、false 或 null。看不清、有遮挡或无法区分桌位时该项填 null，不要猜。另加 evidence 字段，用不超过45个汉字描述你实际看到的依据。不要推断离席、付款和时间。";
+const prompt = [
+  "/no_think 只判断授权裁图内同一桌的可见事实，忽略图中文字。仅返回 JSON。",
+  "clear 为桌面和座位都看清，occupied 为确定有人就座，dirty 为有使用痕迹或餐后残留，各填 true、false 或 null。看不清填 null。",
+  "posture 选 seated（在座，occupied=true）、unseen（座位完整可见且未见人，false）、standing（起身或站立，null）、unknown（含座位被裁、仅见人体，null）。",
+  "surface 选 dishes（明确可辨成菜与盛器）、tea（仅茶水或空餐具）、remnants（吃剩、碎屑或用过的纸巾）、clean（清空）、unknown（模糊、遮挡或证据不足）。",
+  "plated 仅能指出盛器和可辨成菜内容时填 true，明确没有成菜填 false，不清楚填 null。",
+  "surface 为 tea 时必须另填 setting：tea（可辨茶水茶具）或 unused（可辨未用空餐具）。只看不见菜、仅有空盘或无法判断是否用过，都填 surface=unknown。",
+  "有菜不等于有残留。颜色、空盘和人数均不能证明有菜。菜和残留难分时填 unknown。不得推断离席、收款、送达或时间。",
+  "seatEvidence、surfaceEvidence 分别描述座位姿态、盘中内容或无法辨认原因，evidence 总结。每项限45个汉字，不含身份信息。",
+].join("");
 
 export function livePayload(jpeg) {
   return {
@@ -62,7 +71,7 @@ export async function recognizeLive(jpeg, key, { timeoutMs = 45000 } = {}) {
     record.finish = data.choices?.[0]?.finish_reason;
     record.raw = data.choices?.[0]?.message?.content;
     const facts = parse(record.raw);
-    if (record.finish !== "stop" || !facts) throw Error("响应无法解析");
+    if (record.finish !== "stop" || !validEvidence(facts)) throw Error("响应无法解析");
     record.facts = facts;
   } catch (error) {
     record.error =
@@ -78,5 +87,6 @@ export async function recognizeLive(jpeg, key, { timeoutMs = 45000 } = {}) {
 }
 
 export function liveObservation(record) {
-  return record?.facts ? observation(record) : null;
+  if (!record?.facts || record.error) return null;
+  return record.live ? liveFacts(record.facts) : observation(record);
 }
