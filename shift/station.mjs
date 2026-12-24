@@ -1,5 +1,6 @@
 import { consult, context, protect, unpack, observation } from "./agent.mjs";
 import { samples, readRecord, recognize, parse } from "./review.mjs";
+import { advanceEvidence, liveFacts } from "./device/live-evidence.mjs";
 import { hash } from "../edge-runtime/device.mjs";
 export const visitOf = (table) =>
   String(table.arrived ?? "empty") + ":" + (table.archived || "");
@@ -136,6 +137,14 @@ export function registerStation({
       const facts = await observe(frame, row.rect);
       if (!fresh()) return { status: "stale" };
       if (!facts) throw Error("无视觉结果");
+      if (facts.live) {
+        job.streak = advanceEvidence(
+          prev?.version === version && prev.status === "ready" ? prev.streak : null,
+          frame,
+          facts,
+        );
+        facts.stable = job.streak?.stable === true;
+      }
       const input = { facts, ...context(row, at, config) };
       const answer = await decide(input, key);
       if (!fresh()) return { status: "stale" };
@@ -248,10 +257,11 @@ export function registerStation({
           jpeg: frame.jpeg,
           ...(check.sample || {}),
         };
-        const reply = await (host.vision || recognize)(sample, key);
+        if (typeof host.vision !== "function") throw Error("实机视觉未配置");
+        const reply = await host.vision(sample, key);
         return await capture(
           { ...frame, source: check.source || "maixcam2" },
-          async () => observation({ ...reply, facts: parse(reply.raw) }),
+          async () => (reply.error ? null : liveFacts(parse(reply.raw))),
           { force },
         );
       }

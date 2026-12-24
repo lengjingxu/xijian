@@ -25,8 +25,11 @@ export function observation(record, audit, needsCount = false) {
       needsCount &&
       (!detail ||
         audit.error ||
-        detail.food === null ||
-        (detail.food === true && raw.dirty === false))
+        detail.food == null ||
+        // Legacy review uses conflict as a manual-review flag for a supposedly
+        // cleared, unoccupied table. Food (including crumbs) alone does not
+        // contradict an occupied table without signs of use.
+        (raw.occupied !== true && detail.food && raw.dirty === false))
     ),
     ...(detail
       ? { plates: detail.plates, cups: detail.cups, food: detail.food }
@@ -88,6 +91,11 @@ export function protect(input, decision) {
     after,
     dispatch: false,
   });
+  if (facts?.live && facts.posture === "standing")
+    return verdict(
+      "manual",
+      "疑似站立或起身，请核实席位，不据此判断离席或款项。",
+    );
   if (
     !facts ||
     facts.visible !== true ||
@@ -98,7 +106,7 @@ export function protect(input, decision) {
     return verdict(
       "manual",
       facts?.conflict
-        ? "同图两次判断不一致，须核对餐具和食物。"
+        ? "观察缺失或证据不足，须核对桌面和席位。"
         : "视觉证据不足，不变更桌况。",
     );
   if (
@@ -118,10 +126,26 @@ export function protect(input, decision) {
           ? "缺少稳定席位记录。"
           : "未绑定订单数据，先核对桌次。",
     );
+  if (facts.live && facts.surface === "unknown")
+    return verdict("manual", "无法辨明桌上内容，请核实。");
+  if (facts.live && !facts.stable)
+    return verdict("wait", "连续画面尚不足，等待本桌复核。", 5);
   if (facts.seated && seat.state === "departed")
     return verdict("manual", "画面有人，离席记录可能已失效。");
   if (!facts.seated && seat.state === "seated")
     return verdict("wait", "此前仍在席，先排除短暂离座。");
+  if (facts.live && facts.seated && order.pending > 0 && order.overdue) {
+    if (facts.surface === "dishes" && order.served === 0)
+      return {
+        ...verdict(
+          "manual",
+          "桌上可见菜品，订单暂未记上菜。请逐项核实，保留订单原状。",
+        ),
+        title: "核对送达",
+      };
+    if (facts.surface !== "tea" && decision.action === "chase")
+      return verdict("manual", "桌面不能证明仍在等菜，请核对待上菜品。");
+  }
   const pending =
     seat.task && !["cancelled", "closed", "clear"].includes(seat.task);
   const allowed = {
@@ -130,11 +154,21 @@ export function protect(input, decision) {
     monitor: true,
     welcome:
       facts.seated && seat.welcomeDue && !seat.greeted && order === "none",
-    chase: facts.seated && order.overdue && order.pending > 0 && !order.chased,
+    chase:
+      facts.seated &&
+      order.overdue &&
+      order.pending > 0 &&
+      !order.chased &&
+      (facts.live
+        ? facts.surface === "tea" &&
+          ["tea", "unused"].includes(facts.setting) &&
+          !facts.remains
+        : facts.food !== true),
     payment: seat.state === "departed" && order.paid === "unverified",
     recheck:
       !facts.seated &&
       facts.remains &&
+      (!facts.live || facts.surface === "remnants") &&
       seat.state === "departed" &&
       !pending &&
       !seat.cleaned &&
@@ -156,8 +190,16 @@ export function protect(input, decision) {
     ),
   );
 }
+// Only live requests use the new contract. Historical judgments remain
+// verifiable against the exact original instructions and inputs.
+function instructionsFor(input) {
+  return input.facts?.live
+    ? instructions +
+        " 实机约束优先。stable 不为 true 时等待复核。起身、遮挡、看不清选 manual。不可单凭颜色、餐具、人数或残留推断已上菜。超时仍待上且稳定就座，只有 surface 为 tea 且未催才可 chase。dishes 且已上为零时选 manual 核对送达，不得认定上齐。"
+    : instructions;
+}
 export const fingerprint = (input) =>
-  hash(JSON.stringify({ model, instructions, input }));
+  hash(JSON.stringify({ model, instructions: instructionsFor(input), input }));
 export function unpack(raw) {
   try {
     return JSON.parse(raw.trim().replace(/^\x60{3}(json)?\s*|\x60{3}$/g, ""));
@@ -167,6 +209,7 @@ export function unpack(raw) {
 }
 export async function consult(input, key) {
   if (!key) throw Error("云端未配置");
+  const instructions = instructionsFor(input);
   const body = JSON.stringify({
     model,
     temperature: 0,

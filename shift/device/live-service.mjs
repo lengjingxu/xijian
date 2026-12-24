@@ -1,7 +1,8 @@
 import { hash } from "../../edge-runtime/device.mjs";
-import { consult, context, observation, protect, unpack } from "../agent.mjs";
+import { consult, context, protect, unpack } from "../agent.mjs";
 import { stamp, visitOf } from "../station.mjs";
 import { calibratedCamera } from "./live-calibration.mjs";
+import { advanceEvidence, liveFacts } from "./live-evidence.mjs";
 import { recognizeLive } from "./live-vision.mjs";
 
 // One camera, three bounded inference slots. A due table keeps its place across
@@ -61,7 +62,7 @@ export function liveStation({
       (clock() < job.at || clock() >= job.next || clock() - job.at >= 45000)
     )
       return { id, status: "refresh", next: job.next };
-    const { jpeg, ...visible } = job;
+    const { jpeg, streak, ...visible } = job;
     return visible;
   }
   function invalidate(id) {
@@ -175,8 +176,12 @@ export function liveStation({
       )
         throw Error("视觉请求失败或发送摘要不一致");
       if (age() < 0 || age() >= 45000) throw Error("画面已过期");
+      const facts = liveFacts(response.facts);
+      const streak = advanceEvidence(
+        previous?.version === version ? previous.streak : null, sample, facts,
+      );
       const input = {
-        facts: observation(response),
+        facts: { ...facts, stable: streak?.stable === true },
         ...context(row, at, config),
       };
       const answer = await decide(input, key);
@@ -197,6 +202,7 @@ export function liveStation({
         token,
         jpeg,
         status: "ready",
+        streak,
         temperature_c: sample.temperature_c,
         vision: {
           model: response.responseModel || response.model,
