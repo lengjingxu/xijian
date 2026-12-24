@@ -1,5 +1,5 @@
 import { hash } from "../edge-runtime/device.mjs";
-import { minute, limits } from "./core.mjs";
+import { minute, limits, chaseInterval } from "./core.mjs";
 const model = "MiniCPM5-15B-A2.5B",
   endpoint = "https://api.modelbest.cn/v1/chat/completions";
 const instructions =
@@ -56,7 +56,7 @@ export function context(table, at, config = limits) {
           .map((row) => row.at),
       );
   const age = Math.floor((at - stateAt) / 1000),
-    chased = current(table.chased) && at - table.chased < 5 * minute;
+    chased = current(table.chased) && at - table.chased < chaseInterval;
   const order = items.length
     ? {
         state: "ordered",

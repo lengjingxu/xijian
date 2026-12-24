@@ -8,6 +8,7 @@ export const menu = [
   ["桂花藕", 26],
 ];
 export const minute = 60000;
+export const chaseInterval = 5 * minute;
 export const tables = () =>
   Array.from({ length: 8 }, (_, i) => ({
     id: "T0" + (i + 1),
@@ -28,6 +29,30 @@ export function taskTitle(job) {
     hold: "待人工核对",
     cancelled: "回座 · 已撤销",
   }[job.phase];
+}
+// The alert, the desk and the write guard must agree at the review boundary.
+export function kitchenFollowup(table, now, config = limits) {
+  if (!table.arrived || table.left) return null;
+  const pending = table.items.filter((item) => !item.served);
+  if (!pending.length) return null;
+  const first = pending.length === table.items.length;
+  const since = pending[0].at;
+  const deadline = since + (first ? config.first : config.dish) * minute;
+  const dueAt = Math.max(
+    deadline,
+    table.chased ? table.chased + chaseInterval : 0,
+  );
+  const followed = table.chased != null && table.chased >= since;
+  const firstResolved = followed && !first && table.chasedFirst === true;
+  return {
+    pending,
+    first,
+    since,
+    dueAt,
+    due: now >= dueAt,
+    firstResolved,
+    review: followed && !firstResolved,
+  };
 }
 export function alerts(table, now, config = limits) {
   const list = [],
@@ -63,22 +88,20 @@ export function alerts(table, now, config = limits) {
   } else {
     if (!table.greeted)
       add("welcome", "新客待接待", table.arrived, config.welcome, "请安排接待");
-    const pending = table.items.filter((item) => !item.served),
-      first = !table.items.some((item) => item.served);
-    if (pending.length) {
-      const since = pending[0].at;
-      if (
-        elapsed(since) >= (first ? config.first : config.dish) &&
-        (!table.chased || elapsed(table.chased) >= 5)
-      )
-        add(
-          "kitchen",
-          first ? "首菜超时" : "余菜超时",
-          since,
-          0,
-          "请跟进出菜",
-          pending.map((item) => item.name).join("、"),
-        );
+    const kitchen = kitchenFollowup(table, now, config);
+    if (kitchen?.due) {
+      const { first, since, pending, review } = kitchen;
+      add(
+        "kitchen",
+        first ? "首菜超时" : "余菜超时",
+        since,
+        0,
+        review ? "请复查出菜进度" : "请跟进出菜",
+        pending.map((item) => item.name).join("、"),
+      );
+      // Repeated polls share a key. A new review or a change of course does not.
+      list.at(-1).key +=
+        "/" + (first ? "first" : "rest") + "/" + (table.chased ?? "");
     }
   }
   return list;
@@ -156,11 +179,14 @@ export function apply(table, event, now, config = limits) {
       note("上桌 · " + item.name);
       break;
     }
-    case "chase":
-      requireState(active && table.items.some((item) => !item.served));
+    case "chase": {
+      const kitchen = kitchenFollowup(table, now, config);
+      requireState(kitchen?.due);
       table.chased = now;
+      table.chasedFirst = kitchen.first;
       note("已催菜 · 5 分钟后复查");
       break;
+    }
     case "pay":
       requireState(table.items.length && !table.paid);
       table.paid = now;

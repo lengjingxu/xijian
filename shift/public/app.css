@@ -288,6 +288,23 @@ dialog {
 .hot {
   background: #fff0f0;
 }
+.kitchen-progress {
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.kitchen-progress .line {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.kitchen-progress p {
+  margin-top: 6px;
+  font-weight: 550;
+}
+.kitchen-progress small {
+  display: block;
+  font-size: 13px;
+}
 .actions {
   margin: 18px 0;
   flex-wrap: wrap;
@@ -1072,6 +1089,12 @@ dialog {
     margin: 0;
   }
   .layout > .stacker .attention {
+    grid-row: 3;
+  }
+  .layout.live-desk > .stacker .attention {
+    grid-row: 1;
+  }
+  .layout.live-desk > .stacker + .panel {
     grid-row: 3;
   }
   .layout > .stacker + .panel {
