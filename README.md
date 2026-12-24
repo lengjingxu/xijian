@@ -33,9 +33,9 @@
 
 ## 松果 CAM 适配边界
 
-端侧 Host 用 store.context 定时器调 camera.fresh，向适配器请求桌号、桌次、选区、版本、上一帧时刻。适配器须提供新帧序号、拍摄时间、裁剪 JPEG 和摘要。默认离线模拟仅接纳前厅生成样本对应的精确裁剪及哈希；实机适配器经 authorize 按设备、桌号白名单、帧哈希、相机已释放和忙碌标记已清除逐帧授权，不依赖历史样本哈希。screen.inspect 读当前建议，screen.confirm 核对版本、桌次和权限，接受接待、催菜、回座、人工核对、复拍请求等，禁止直接关单。端侧单路串行、每桌至少间隔五秒取帧、全局三秒限频、相同摘要未到期不重复调用；超时、重复、乱序、业务更新前的迟到判断不得覆盖新状态。SQLite 只保留复查游标和结构化记录，断线退避最长五分钟，重启后要求新采集。没有设备适配器时不会伪造重连画面。
+值班台的 live 路径使用独立的实机授权与调度模块。回放入口保留原有 station 和预存素材，不能向实机值班台提供图像或建议。以下历史硬件联调记录不代表当前版本通过了真机验收。
 
-MaixCAM2 已接入实板（2026-12-21 盘点：hostname maixcam2-943c，镜像 maixcam2-2026-11-20-maixpy-v4.12.6，MaixPy 4.12.6，Python 3.13.2；板端无 Node/ffprobe，有 python3/ffmpeg/curl；屏幕 640×480）。实机采集走板端原生 MaixPy 单帧：`shift/device/maixcam2.mjs` 经 SSH 在 `/tmp/xijian-maixcam2/capture.py` 运行 `shift/device/maixcam2_capture.py`，按手册以 O_EXCL 创建 `/maixapp/modelbest/run/busy`（只删自己 PID 的标记，已有标记则拒绝且不删），相机等待 AE 稳定后抓帧、to_jpeg、close，再于 finally 确认释放并删除标记；校验板上 sha256 与返回 JPEG 一致后交给 Mac 侧 FFmpeg 裁剪。未改动 `/maixapp/modelbest` 预装目录，未调用预装应用。真实帧只有环境变量 `MODELBEST_API_KEY` 存在时才发往 MAP 视觉接口；无密钥时不发图，`station` 按设计落 offline，不伪造结果。复验：`node shift/device/maixcam2-e2e.mjs --table T03`（可加 `--reopen` 复测 close 后重开，`--local-vlm` 在板端跑 SmolVLM-256M 仅作英文能力证据），单测 `node --test shift/device/maixcam2.test.mjs`。
+MaixCAM2 已接入实板（2026-12-21 盘点：镜像 maixcam2-2026-11-20-maixpy-v4.12.6，MaixPy 4.12.6，Python 3.13.2；板端无 Node/ffprobe，有 python3/ffmpeg/curl；屏幕 640×480）。实机采集走板端原生 MaixPy 单帧：`shift/device/maixcam2.mjs` 经 SSH 在 `/tmp/xijian-maixcam2/capture.py` 运行 `shift/device/maixcam2_capture.py`，按手册以 O_EXCL 创建 `/maixapp/modelbest/run/busy`（只删自己 PID 的标记，已有标记则拒绝且不删），相机等待 AE 稳定后抓帧、to_jpeg、close，再于 finally 确认释放并删除标记；校验板上 sha256 与返回 JPEG 一致后交给 Mac 侧 FFmpeg 裁剪。未改动 `/maixapp/modelbest` 预装目录，未调用预装应用。真实帧只有环境变量 `MODELBEST_API_KEY` 存在时才发往 MAP 视觉接口；当前 live 无密钥时只可本机标定。以下独立旧诊断会保存原图并使用历史样本框，不得用于门店或本次验收：`node shift/device/maixcam2-e2e.mjs --table T03`（可加 `--reopen` 复测 close 后重开，`--local-vlm` 在板端跑 SmolVLM-256M 仅作英文能力证据），单测 `node --test shift/device/maixcam2.test.mjs`。
 
 ### 实机模式（主服务接入 MaixCAM2）
 
@@ -48,11 +48,13 @@ SHIFT_MODE=live node server.mjs  # 默认 http://127.0.0.1:5167/
 # 或在仓库根目录：SHIFT_MODE=live zsh ./启动席间.command  # 默认 http://127.0.0.1:5181/
 ```
 
-`SHIFT_MODE=live` 时，`shift/server.mjs` 用 `shift/device/live-service.mjs` 包装 `createMaixcam2Adapter`：`host.capture/authorize/vision/decide` 全部接真实板子与真实云端（视觉 `MiniCPM-V-4.7-35B-A3B`，决策 `MiniCPM5-15B-A2.5B` 经既有 consult），桌区选区取自 `hall-T01..T08` 样本并自动写入 calibrate。`GET /api` 的 `camera` 返回板子地址、是否配了 Key、每桌最近帧摘要/时间/裁剪框/温度/视觉观察，不返回密钥或 JPEG 字节；`GET /live/frame/T0x` 只在同一来源下返回最近一帧裁剪图。`POST /live/refresh/T0x`（同源 + JSON）触发「立即取帧 / 复评」，仍受 station 3 秒防抖与单路串行限制，失败或板子 busy 时落 offline/退避，不伪造结果。安全边界不变：服务仅监听 `127.0.0.1`；无 Key 时视觉不发图（fail-closed）；只发送授权选区裁剪图；原始帧与报告只写入已忽略的 `shift/data/`；不打印、不持久化密钥。板端 launcher/预装应用可能占用媒体池导致首次 `vi init failed`，采集脚本在首次失败后会尽力 `pool_reset` 并重试一次，仍失败才上报；未调用或修改任何预装应用。
+**本次运行须重新标定**。启动后在「机位」点「仅本机取基准帧」。不要在顾客或隐私信息入镜时标定。先在松果 CAM 原图上框选不会移动、有明显纹理的固定参照，再按桌号框选各桌。点「取第二帧复核」，检查每个框的桌号和边界，勾选授权后点「确认授权」。有偏差就重新标定。在「值班台」选择已授权桌，点「立即取帧 / 复评」。已落座或手动启动的桌会自动复查，授权后配置了密钥会产生云端调用费用。到「机位」撤销授权即可停止新调用、清空发布。已经发出的请求不能撤回，迟到结果作废。
 
-界面：打开 `http://127.0.0.1:5181/`（或 5167）→「值班台」→ 选 T01–T08（默认 T03）→ 右侧「本桌 Agent」显示实机帧图、时间、MaixCAM2、温度、视觉模型与证据、云端决策及端侧 protect 后的建议（如「人工核对 / 30 秒后建议复查」），顶部显示「实机 CAM」，可点「立即取帧 / 复评」；不点时也会按 station 复查间隔自动再次取帧并刷新建议。离线只用默认 `SHIFT_MODE=replay` 启动即可。
-
-实机验收入口：`cd shift && source ~/.config/xijian/env.sh && node device/live-verify.mjs --table T03`（默认端口 5183）。脚本启动 live 主服务，触发一次真实取帧→授权→裁剪→视觉→决策→protect→ready，校验 `/live/frame/T03` 与 state 摘要一致，用本机 Chrome 打开界面检查帧图、建议、限频提示、1440/390/320 无横向溢出、约 35 秒内自动第二轮取帧到 ready，并把报告、裁剪图与截图写入 `shift/data/maixcam2-live/<时间戳>/`（仅本机）。单测：`cd shift && node --test device/maixcam2.test.mjs device/live-service.test.mjs`。
+- 要求完整 FFmpeg 支持 MJPEG 和 PGM。只支持 640×480，边界按左上含、右下不含的像素坐标向内取偶数。每框至少 32×32，桌区最多 35%，固定参照最多 10%，间隔至少 8 像素。只发原尺寸裁图，核对解码尺寸、源区域亮度平均绝对误差不超过 8 和发送字节摘要。换设备、板端重启、固定参照异常或分辨率变化会中止授权。参照使用归一化相关性下限 0.90，灰度标准差下限 15。单点参照无法证明整个视野未发生几何变化，移动设备后必须重标。正确框选仍需人工核实。
+- 标定只保留一个待确认会话，最长 120 秒。全帧不落盘，没有长期保存开关。授权后仅保留参照特征、区域版本及摘要。每桌至多一个在用发布，进程重启失效。旧文件不迁移、不清理。只使用本机同源 JSON 接口，服务仍仅监听 127.0.0.1。
+- `GET /api` 取当前桌次版本和 camera.calibration。手动 `POST /live/refresh/T0x` 需同时携带该桌 X-Visit 和 X-Region-Version。只用当次发布的 `/live/frame/T0x?v=<token>` 读图，错误或过期版本返回 404。取帧间隔至少 3 秒，单相机串行，最多三桌并发研判。只调度已授权桌，首次取帧与到期复查共用先进先出队列。帧龄超过 15 秒不发送，满 45 秒不再展示。失败按桌退避 5 秒至 5 分钟。
+- 在 shift 运行 `npm test`、`npm run build`、`npm run qa:live-offline`。离线 UI 可追加 `-- 基准帧.jpg 复核帧.jpg`，输入仅用于测试，模拟相机元数据、视觉与决策，固定测试框不用于生产。该测试通过浏览器拦截请求，无需启动服务。
+- 仅在获得设备独占和付费许可后运行 `node device/live-verify.mjs --table T03`。使用空闲端口与独立测试库，在终端提示的本机页面手动完成标定和授权，脚本会触发真实调用并保存裁图、界面截图与报告。以下旧报告只说明旧版本行为。
 
 实机验证（2026-12-21 晚，T03，会话内真实跑通）：`live-verify` 全部断言通过；视觉模型返回真实结构化观察（画面非餐桌 → `clear:false, occupied:null, dirty:null`），决策模型返回 `wait`（无在座人员且订单为空），端侧 protect 收敛为「人工核对 / 30 秒后建议复查 / 视觉证据不足，不变更桌况 / 云端建议「等待」· 端侧已拦截」，`dispatch:false`；浏览器显示「实机 CAM」、帧图、时间与结论；`/api` 自动轮询 34.5 秒内 seq 前进并重新 ready；重复点击返回「取帧过快，稍后再试」。验证帧仅含桌面/床铺等无顾客场景，不保存或展示顾客人脸。受限项见下方边界说明。
 

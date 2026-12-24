@@ -4,7 +4,8 @@
   "description": "席间 · 本地门店值班助手",
   "main": "server.mjs",
   "scripts": {
-    "test": "node --test test.mjs station.test.mjs",
+    "test": "node --test test.mjs station.test.mjs device/*.test.mjs",
+    "qa:live-offline": "node device/live-ui-offline.mjs",
     "start": "node server.mjs",
     "build": "node build.mjs && node --check phase1/manager/manager.js && node --check phase1/host/main.mjs",
     "manager": "node phase1/host/main.mjs",

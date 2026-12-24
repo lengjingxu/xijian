@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { Button } from "./button";
 import { taskTitle, alerts, status, menu, minute } from "../core.mjs";
+import { LiveCamera } from "./live-camera";
 import { CameraPanel } from "./camera";
 const clock = (at) => new Date(at).toTimeString().slice(0, 5),
   money = (cents) => "¥" + Number((cents / 100).toFixed(2)),
@@ -387,6 +388,7 @@ function App() {
     latest = useRef(0);
   function sync(data) {
     if (data.now >= latest.current) {
+      if (!latest.current && data.mode === "live") go(0);
       latest.current = data.now;
       set(data);
       disconnect(false);
@@ -506,19 +508,21 @@ function App() {
             席间
           </div>
           <nav>
-            {navigation.map(([name, Icon], index) => (
-              <button
-                key={name}
-                aria-current={page === index ? "page" : undefined}
-                onClick={() => {
-                  if (index === 1) bindCamera(id);
-                  go(index);
-                }}
-              >
-                <Icon size={16} />
-                {name}
-              </button>
-            ))}
+            {navigation
+              .slice(0, state.mode === "live" ? 4 : 5)
+              .map(([name, Icon], index) => (
+                <button
+                  key={name}
+                  aria-current={page === index ? "page" : undefined}
+                  onClick={() => {
+                    if (index === 1) bindCamera(id);
+                    go(index);
+                  }}
+                >
+                  <Icon size={16} />
+                  {name}
+                </button>
+              ))}
           </nav>
           <div className="tools">
             <span className="badge">
@@ -559,10 +563,10 @@ function App() {
                   {state.mode === "live"
                     ? "实机取帧 · 松果 CAM"
                     : state.mode === "cloud"
-                    ? "业务记录 · 不推断历史画面"
-                    : state.fixture
-                      ? "测试夹具 · 30 倍时钟"
-                      : "模拟订单 · 非识别结果"}
+                      ? "业务记录 · 不推断历史画面"
+                      : state.fixture
+                        ? "测试夹具 · 30 倍时钟"
+                        : "模拟订单 · 非识别结果"}
                 </small>
                 <h1>当班总览</h1>
               </div>
@@ -585,7 +589,9 @@ function App() {
             </div>
             <div className="layout">
               <div className="stacker">
-                <Hall table={table} rows={rows} pick={pick} />
+                {state.mode !== "live" && (
+                  <Hall table={table} rows={rows} pick={pick} />
+                )}
                 <section className="crease-ink attention">
                   <div className="line">
                     <h2>
@@ -679,7 +685,7 @@ function App() {
                   mode={state.mode}
                   offline={offline}
                 />
-                {!state.fixture && (
+                {!state.fixture && state.mode !== "live" && (
                   <button
                     className="open-review"
                     onClick={() => {
@@ -704,7 +710,7 @@ function App() {
                     online={state.agentOnline}
                     notify={notify}
                     live
-                    camera={state.camera}
+                    camera={offline ? null : state.camera}
                     sync={sync}
                   />
                 )}
@@ -861,6 +867,8 @@ function App() {
               </aside>
             </div>
           </>
+        ) : page === 1 && state.mode === "live" ? (
+          <LiveCamera {...{ state, request, sync, notify }} />
         ) : page === 1 ? (
           <CameraPanel
             {...{

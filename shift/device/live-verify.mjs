@@ -52,7 +52,7 @@ async function waitReady(timeout = 15000) {
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`http://127.0.0.1:${opt.port}/health`);
-      if (res.ok) return;
+      if (res.ok && log.includes("127.0.0.1:" + opt.port + " live")) return;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
@@ -63,12 +63,14 @@ function snapshot() {
   return fetch(`http://127.0.0.1:${opt.port}/api`).then((res) => res.json());
 }
 
-async function refresh(table) {
+async function refresh(table, revision, version) {
   const res = await fetch(`http://127.0.0.1:${opt.port}/live/refresh/${table}`, {
     method: "POST",
     headers: {
       Origin: `http://127.0.0.1:${opt.port}`,
       "Content-Type": "application/json",
+      "x-region-version": revision,
+      "x-visit": version,
     },
     body: "{}",
   });
@@ -82,9 +84,20 @@ try {
   await waitReady();
   report.steps.service = { ok: true, log: log.trim() };
 
-  // 只调用这一次刷新；随后等待 station 结果（最多 20 秒）。
+  console.log("请在 5 分钟内打开 http://127.0.0.1:" + opt.port + "/ → 机位，用松果 CAM 标定并复核 " + opt.table + "。确认授权后将调用付费视觉和决策接口。");
+  const until = Date.now() + 300000;
+  let approved = await snapshot();
+  if (!approved.camera?.hasKey) throw Error("云端未配置，已停止付费验收");
+  while (!approved.camera.calibration.regions[opt.table]) {
+    if (Date.now() >= until) throw Error("未取得实机标定授权");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    approved = await snapshot();
+  }
+  const revision = approved.camera.calibration.revision;
+  const version = approved.tables.find((row) => row.id === opt.table).version;
+  // Only an operator-approved revision can start the first evaluation.
   const started = Date.now();
-  const triggered = await refresh(opt.table);
+  const triggered = await refresh(opt.table, revision, version);
   let state = await snapshot();
   let row = state.tables.find((item) => item.id === opt.table);
   let deadline = Date.now() + 20000;
@@ -112,8 +125,9 @@ try {
   assert("real_decision_and_protect", !!row?.station?.result?.decision && !!row?.station?.result?.final && row.station.result.final.dispatch === false);
   assert("live_frame_exposed", !!camera?.digest && Array.isArray(camera?.crop) && camera.crop.length === 4);
 
+  assert("bound_publication", camera.revision === revision && row.station.token === camera.token && camera.digest === camera.vision.sentSha && camera.digest === row.station.digest);
   // 帧图 HTTP：与 state 摘要一致。
-  const imageRes = await fetch(`http://127.0.0.1:${opt.port}/live/frame/${opt.table}`);
+  const imageRes = await fetch(`http://127.0.0.1:${opt.port}/live/frame/${opt.table}?v=${camera.token}`);
   const imageBytes = Buffer.from(await imageRes.arrayBuffer());
   assert("frame_image_matches_digest", imageRes.ok && sha(imageBytes) === camera?.digest, JSON.stringify({ status: imageRes.status, bytes: imageBytes.length, sha: sha(imageBytes).slice(0, 12) }));
   writeFileSync(join(out, "frame.jpg"), imageBytes, { mode: 0o600 });
@@ -194,11 +208,7 @@ try {
   assert("ui_shows_suggestion", !!ui.conclusion && ui.conclusion.length > 0, ui.conclusion);
   assert("ui_has_refresh_button", ui.button.some((text) => text.includes("立即取帧")), JSON.stringify(ui.button));
   assert("browser_no_errors", errors.length === 0, errors.join("; "));
-  // 立刻再次点击应被限频，不能打板子。
-  await page.locator(".desk-agent button").first().click();
-  await page.waitForTimeout(1500);
-  const toast = await page.locator("[role=status]").textContent().catch(() => "");
-  report.steps.rateLimit = { toast: toast?.trim() || "" };
+  // 已验证按 token 读取，不额外触发可能计费的手动请求。
   console.log("ui", JSON.stringify(ui));
 } catch (error) {
   report.error = error.message;
