@@ -1,3 +1,4 @@
+import { liveApi, livePath } from "./device/live-api.mjs";
 import { reviewRoute } from "./review-route.mjs";
 import { createServer } from "node:http";
 import { floor } from "./floor.mjs";
@@ -23,10 +24,9 @@ const live =
         host: process.env.SHIFT_CAMERA_HOST || "10.228.11.1",
         user: process.env.SHIFT_CAMERA_USER || "root",
         key,
-        saveDir: "data/maixcam2",
       })
     : null;
-const liveFrames = live ? (id) => live.frame(id) : null;
+
 execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
 const service = floor(
   process.env.STORE_DB || "data/verified-" + mode + ".sqlite",
@@ -37,16 +37,7 @@ const service = floor(
       ? ["dirty", "dirty", "clean"]
       : undefined,
   undefined,
-  live
-    ? {
-        capture: live.capture,
-        authorize: live.authorize,
-        vision: live.vision,
-        regions: live.regions,
-        live,
-        key,
-      }
-    : {},
+  { live },
 );
 const timer = setInterval(
   () => service.tick().catch((error) => console.error(error.message)),
@@ -71,21 +62,30 @@ const server = createServer(async (req, res) => {
       "Content-Security-Policy",
       "default-src 'self';connect-src 'self' blob:;img-src 'self' data: blob:;style-src 'self' 'unsafe-inline';frame-ancestors 'none'",
     );
+    if (live && livePath(url.pathname)) {
+      return await liveApi(
+        service,
+        url,
+        req,
+        send,
+        (bytes) => {
+          res.writeHead(200, {
+            "Content-Type": "image/jpeg",
+            "Cache-Control": "private, no-store",
+            "Cross-Origin-Resource-Policy": "same-origin",
+          });
+          res.end(bytes);
+        },
+        "http://" + host,
+      );
+    }
     if (url.pathname === "/review" || url.pathname.startsWith("/review/"))
       return await reviewRoute(req, res, url.pathname, send);
     if (
+      !live &&
       req.method === "POST" &&
-      live &&
-      /^\/live\/refresh\/T0[1-8]$/.test(url.pathname)
+      /^\/assess\/T0[1-8]$/.test(url.pathname)
     ) {
-      if (
-        req.headers.origin !== "http://" + host ||
-        req.headers["content-type"] !== "application/json"
-      )
-        return send({ error: "仅限本机界面" }, 403);
-      return send(await service.refresh(url.pathname.slice(-3)));
-    }
-    if (req.method === "POST" && /^\/assess\/T0[1-8]$/.test(url.pathname)) {
       if (
         !process.env.MODELBEST_API_KEY ||
         req.headers.origin !== "http://" + host ||
@@ -124,23 +124,12 @@ const server = createServer(async (req, res) => {
         });
         return res.end(data);
       }
-      if (live && /^\/live\/frame\/T0[1-8]$/.test(url.pathname)) {
-        const frame = liveFrames(url.pathname.slice(-3));
-        if (!frame) return send({}, 404);
-        res.writeHead(200, {
-          "Content-Type": "image/jpeg",
-          "Cache-Control": "private, no-store",
-          "Cross-Origin-Resource-Policy": "same-origin",
-        });
-        return res.end(frame.jpeg);
-      }
       if (url.pathname === "/health")
         return send({ product: "shift-vision", mode });
       if (url.pathname === "/api")
         return send({
           ...service.view(),
           agentOnline: !!key,
-          camera: live ? live.state() : null,
         });
       if (
         url.pathname === "/changes" &&

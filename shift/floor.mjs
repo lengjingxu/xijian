@@ -44,19 +44,6 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
       .run(JSON.stringify(state));
   if (!db.prepare("SELECT id FROM orders").get())
     save(initial(mode === "replay", clock()));
-  if (mode === "live" && adapter.regions) {
-    for (const [id, rect] of Object.entries(adapter.regions)) {
-      const exists = db.prepare("SELECT id FROM regions WHERE id=?").get(id);
-      if (!exists)
-        manager.event({
-          id,
-          type: "calibrate",
-          eventId: randomUUID(),
-          at: clock(),
-          rect,
-        });
-    }
-  }
   const load = () =>
     JSON.parse(db.prepare("SELECT body FROM orders").get().body);
   function project(state) {
@@ -66,10 +53,12 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
       const edge = runtime.edge;
       table.dirty = null;
       table.rect =
-        JSON.parse(
-          db.prepare("SELECT body FROM regions WHERE id=?").get(table.id)
-            ?.body || "null",
-        ) || roi;
+        mode === "live"
+          ? []
+          : JSON.parse(
+              db.prepare("SELECT body FROM regions WHERE id=?").get(table.id)
+                ?.body || "null",
+            ) || roi;
       if (table.streak && snap.now - table.streak.at > 45000) table.away = null;
       if (!edge || edge.cycle === table.archived) continue;
       table.edge = edge;
@@ -125,6 +114,8 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
       return view();
     }
     if (!table) throw Error("未知桌号");
+    if (mode === "live" && type === "calibrate")
+      throw Error("请使用松果 CAM 标定");
     const digest = createHash("sha256")
       .update(JSON.stringify(input))
       .digest("hex");
@@ -246,7 +237,7 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
     }
     return external ? { ok: true } : view();
   }
-  const station = registerStation({
+  const replayOptions = {
     db,
     clock,
     snapshot: view,
@@ -261,7 +252,11 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
       screen: adapter.screen,
       vision: adapter.vision,
     },
-  });
+  };
+  const station =
+    mode === "live"
+      ? adapter.live.connect(view)
+      : registerStation(replayOptions);
   function execute(input, external = false) {
     const res = act(input, external);
     station.invalidate(input.type === "config" ? null : input.id);
@@ -271,8 +266,9 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
     const state = view();
     for (const row of state.tables) {
       row.version = stamp(row);
-      row.station = station.inspect(row.id);
+      row.station = station.inspect(row.id, state);
     }
+    if (mode === "live") state.camera = station.state(state.tables);
     return state;
   }
   adapter.host?.tool?.("camera.fresh", station.camera);
@@ -285,7 +281,7 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
     view: dashboard,
     station,
     live: adapter.live || null,
-    refresh: (id) => station.refresh(id),
+    refresh: (id, revision) => station.refresh(id, revision),
     image: (request) => {
       const id = request.split("/")[2];
       if (
@@ -301,7 +297,7 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
       if (closing) throw Error("服务正在停止");
       pending ??= Promise.all([
         skills["store.turnover"].onTimer(),
-        skills["store.context"].onTimer(),
+        station.timer(),
       ]).finally(() => {
         pending = null;
       });
@@ -311,6 +307,7 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
       closing = true;
       try {
         await pending;
+        await station.close?.();
       } finally {
         db.close();
       }

@@ -231,6 +231,7 @@ def main(argv=None) -> int:
     base = {
         "ok": False,
         "hostname": socket.gethostname(),
+        "boot_id_sha256": hashlib.sha256(Path("/proc/sys/kernel/random/boot_id").read_bytes()).hexdigest(),
         "firmware": read_boot_firmware(),
         "maixpy": read_maixpy_version(),
         "pid": os.getpid(),
@@ -265,7 +266,7 @@ def main(argv=None) -> int:
         base["finished_at_ms"] = int(time.time() * 1000)
 
     if data and base.get("ok"):
-        out = args.out or os.environ.get("MAIXPY_SKILL_RUN_DIR", "") + ("/artifacts/capture.jpg" if os.environ.get("MAIXPY_SKILL_RUN_DIR") else "")
+        out = args.out
         if out:
             try:
                 Path(out).parent.mkdir(parents=True, exist_ok=True)

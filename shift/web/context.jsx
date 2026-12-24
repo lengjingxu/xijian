@@ -105,7 +105,27 @@ export function Contrast({ experiments }) {
 }
 export function DeskAdvice({ table, online, notify, live, camera, sync }) {
   const [busy, set] = useState(false),
-    job = table.station;
+    [loaded, setLoaded] = useState(null),
+    region = camera?.calibration,
+    frame = camera?.tables?.[table.id],
+    blocked = !live
+      ? null
+      : !camera
+        ? "值班服务已断开"
+        : !camera.hasKey
+          ? "云端未配置，未取帧"
+          : region?.reason ||
+            (!region?.regions[table.id] ? "请在机位页标定并授权本桌" : null),
+    job =
+      live &&
+      (blocked ||
+        (table.station?.result &&
+          (!frame ||
+            frame.token !== table.station.token ||
+            frame.digest !== table.station.digest ||
+            frame.revision !== region.revision)))
+        ? null
+        : table.station;
   async function assess() {
     if (
       !confirm(
@@ -143,7 +163,11 @@ export function DeskAdvice({ table, online, notify, live, camera, sync }) {
     try {
       const response = await fetch("/live/refresh/" + table.id, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-region-version": region.revision,
+          "x-visit": table.version,
+        },
         body: "{}",
       });
       const answer = await response.json();
@@ -151,11 +175,14 @@ export function DeskAdvice({ table, online, notify, live, camera, sync }) {
       notify(
         !response.ok
           ? answer?.error || "取帧失败"
-          : answer?.status === "limited"
-          ? "取帧过快，稍后再试"
-          : answer?.status === "unsupported"
-            ? "当前模式不取帧"
-            : "已触发取帧",
+          : answer?.message ||
+              (answer?.status === "limited"
+                ? "取帧过快，稍后再试"
+                : answer?.status === "unsupported"
+                  ? "当前模式不取帧"
+                  : answer.status === "stale"
+                    ? "桌况已变化，结果未采用"
+                    : "已触发取帧"),
       );
     } catch {
       notify("连接中断");
@@ -168,29 +195,39 @@ export function DeskAdvice({ table, online, notify, live, camera, sync }) {
       <div className="line">
         <strong>本桌 Agent</strong>
         {live ? (
-          <button disabled={busy} onClick={refresh}>
+          <button disabled={busy || !!blocked} onClick={refresh}>
             {busy ? "取帧中…" : "立即取帧 / 复评"}
           </button>
-        ) : online && (
-          <button disabled={busy} onClick={assess}>
-            {busy ? "复评中…" : "结合本桌复评"}
-          </button>
+        ) : (
+          online && (
+            <button disabled={busy} onClick={assess}>
+              {busy ? "复评中…" : "结合本桌复评"}
+            </button>
+          )
         )}
       </div>
-      {live && camera?.tables?.[table.id] && (
+      {live && job?.result && (
         <div className="live-frame">
           <img
+            key={frame.token}
+            onLoad={() => setLoaded(frame.token)}
+            onError={() => setLoaded(null)}
+            style={{ aspectRatio: "auto", objectFit: "contain" }}
             alt={table.id + " 实机取帧"}
-            src={"/live/frame/" + table.id + "?v=" + camera.tables[table.id].digest.slice(0, 12)}
+            src={"/live/frame/" + table.id + "?v=" + frame.token}
           />
           <div>
             <small>
               {camera.tables[table.id].at
-                ? new Date(camera.tables[table.id].at).toTimeString().slice(0, 8)
+                ? new Date(camera.tables[table.id].at)
+                    .toTimeString()
+                    .slice(0, 8)
                 : "—"}{" "}
               · {live.label || "MaixCAM2"}
               {camera.tables[table.id].temperature_c != null
-                ? " · " + camera.tables[table.id].temperature_c.toFixed(1) + "°C"
+                ? " · " +
+                  camera.tables[table.id].temperature_c.toFixed(1) +
+                  "°C"
                 : ""}
             </small>
             <small>
@@ -207,7 +244,11 @@ export function DeskAdvice({ table, online, notify, live, camera, sync }) {
           </div>
         </div>
       )}
-      {job?.result ? (
+      {blocked ? (
+        <small>{blocked}</small>
+      ) : live && job?.result && loaded !== job.token ? (
+        <small>等待匹配画面</small>
+      ) : job?.result ? (
         <>
           <small>
             {live
@@ -237,10 +278,13 @@ export function DeskAdvice({ table, online, notify, live, camera, sync }) {
           {{
             ...(live ? { idle: "尚未取帧 · 点「立即取帧 / 复评」开始" } : {}),
             refresh: "席位或订单已更新 · 等待新帧",
-            offline: "暂时离线 · 等待重新取帧",
+            offline: job?.message || "暂时离线 · 等待重新取帧",
             running: "正在复评",
             duplicate: "未取得新帧",
-          }[job?.status] || (live ? "尚未取帧 · 点「立即取帧 / 复评」开始" : "未绑定本桌次新画面")}
+          }[job?.status] ||
+            (live
+              ? "尚未取帧 · 点「立即取帧 / 复评」开始"
+              : "未绑定本桌次新画面")}
         </small>
       )}
     </section>

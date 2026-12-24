@@ -35,10 +35,10 @@ export function parseCapture(stdout) {
   return { header, jpeg };
 }
 
-export function cropJpeg(bytes, crop, { timeoutMs = 5000 } = {}) {
+export function cropJpeg(bytes, crop, { timeoutMs = 5000, native = false } = {}) {
   return new Promise((resolve, reject) => {
     const [x0, y0, x1, y1] = crop;
-    const filter = `crop=${x1 - x0}:${y1 - y0}:${x0}:${y0}:exact=1,scale=768:-2`;
+    const filter = `crop=${x1 - x0}:${y1 - y0}:${x0}:${y0}:exact=1` + (native ? "" : ",scale=768:-2");
     const proc = execFile(
       "ffmpeg",
       [
@@ -61,6 +61,7 @@ export function cropJpeg(bytes, crop, { timeoutMs = 5000 } = {}) {
         resolve(stdout);
       },
     );
+    proc.stdin.on("error", reject);
     proc.stdin.end(bytes);
   });
 }
@@ -207,6 +208,7 @@ export async function captureMaixcam2({
       width: header.width,
       height: header.height,
       device: `maixcam2@${host}#${header.hostname}`,
+      bootId: header.boot_id_sha256,
       boot: header.firmware || "unknown",
       telemetry: {
         hostname: header.hostname,
