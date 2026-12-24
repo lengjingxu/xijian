@@ -168,7 +168,8 @@ export function LiveCamera({ state, notify, sync, request }) {
           <>
             <p>
               先框选不会移动的高对比标记，再依次框选单桌。不要包含邻桌或人脸。每框至少
-              32×32，框间至少留 8 像素。
+              32×32，框间至少留 8
+              像素。桌面太小、被遮挡或相邻过近时，请调整机位或分区拍摄，再重新取基准帧。不要扩大选框来包含邻桌。
             </p>
             <div className="choose">
               {[landmark, ...state.tables.map((r) => r.id)].map((id) => (

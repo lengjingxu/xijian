@@ -557,3 +557,65 @@ test("No extra live data on disk across success, failure and shutdown", async (t
     rmSync(dir, { recursive: true });
   }
 });
+
+// Offline negative fixtures only. Source: hall-on-screen-projection.json,
+// hall1 (91865921c813) and hall3 (3dd05583595a), single-frame fit, 11 points.
+test("Projected hall: reject undersized, occluded and close tables without expanding bounds", async (t) => {
+  const f = fixture(t);
+  const { token } = await f.baseline();
+  const hall1 = [
+    [135, 173, 190, 203],
+    [128, 205, 205, 248],
+    [129, 129, 183, 146],
+    [215, 101, 264, 120],
+    [310, 77, 358, 87],
+    [332, 108, 400, 122],
+    [399, 72, 445, 94],
+    [407, 145, 514, 211],
+  ];
+  const hall3 = [
+    [131, 179, 179, 206],
+    [124, 207, 192, 245],
+    [126, 140, 173, 155],
+    [200, 117, 243, 133],
+    [283, 97, 323, 106],
+    [301, 124, 358, 136],
+    [358, 94, 396, 112],
+    [364, 156, 453, 213],
+  ];
+  const inward = ([l, u, r, b], margin = 0) => [
+    2 * Math.ceil((l + margin) / 2),
+    2 * Math.ceil((u + margin) / 2),
+    2 * Math.floor((r - margin) / 2),
+    2 * Math.floor((b - margin) / 2),
+  ];
+  for (const boxes of [hall1, hall3]) {
+    for (const i of [0, 2, 3, 4, 5, 6]) {
+      const id = tableIds[i];
+      await assert.rejects(
+        f.calibrate({
+          type: "review",
+          token,
+          anchor,
+          regions: { [id]: inward(boxes[i]) },
+        }),
+        /32×32/,
+      );
+    }
+    const narrow = inward(boxes[4], Math.ceil(4.46));
+    assert.ok(narrow[3] <= narrow[1]);
+    assert.throws(() => validateLayout({ T05: narrow }, anchor), /32×32/);
+  }
+  // Isolate spacing from minimum height: retain T01's lower edge and T02's upper edge.
+  assert.equal(hall1[1][1] - hall1[0][3], 2);
+  assert.throws(
+    () =>
+      validateLayout(
+        { T01: [136, 166, 190, 202], T02: inward(hall1[1]) },
+        anchor,
+      ),
+    /间隔/,
+  );
+  assert.equal(f.reads(), 1);
+  assert.equal(f.sent.length, 0);
+});

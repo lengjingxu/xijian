@@ -237,25 +237,26 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
     }
     return external ? { ok: true } : view();
   }
+  const replayOptions = {
+    db,
+    clock,
+    snapshot: view,
+    apply: execute,
+    decide: adapter.decide,
+    key: adapter.key,
+    authorize: adapter.authorize,
+    host: {
+      tool: (name, fn) => (tools[name] = fn),
+      skill: (name, skill) => (skills[name] = skill),
+      capture: adapter.capture,
+      screen: adapter.screen,
+      vision: adapter.vision,
+    },
+  };
   const station =
     mode === "live"
       ? adapter.live.connect(view)
-      : registerStation({
-          db,
-          clock,
-          snapshot: view,
-          apply: execute,
-          decide: adapter.decide,
-          key: adapter.key,
-          authorize: adapter.authorize,
-          host: {
-            tool: (name, fn) => (tools[name] = fn),
-            skill: (name, skill) => (skills[name] = skill),
-            capture: adapter.capture,
-            screen: adapter.screen,
-            vision: adapter.vision,
-          },
-        });
+      : registerStation(replayOptions);
   function execute(input, external = false) {
     const res = act(input, external);
     station.invalidate(input.type === "config" ? null : input.id);
