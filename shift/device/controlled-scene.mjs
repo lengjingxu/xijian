@@ -16,6 +16,44 @@ const windows = {
   table: "242:226:544:374",
   both: "548:516:516:158",
 };
+// Separate from the three default V2 views. Only the server may bind this
+// pair, before the first capture. The index is never a semantic observation.
+export const tablePair = "t01-center-v1";
+const tablePins = [
+  ["clean", "0d9d9a3e87d6924f13fbe91638d593578222a8afba04d72aa921f18f223d7cf3"],
+  ["left", "7a65db5060566a90cd7d8ef8df7563907bc2448d1f3f04bc5b1e9462d5842cff"],
+];
+export function requireTablePair(regions, purposes) {
+  const box = regions.T01;
+  if (
+    Object.keys(regions).length !== 1 ||
+    !box ||
+    purposes.T01 !== "table" ||
+    box[2] - box[0] !== 276 ||
+    box[3] - box[1] !== 156
+  )
+    throw Error("此受控素材仅限 T01 桌心 276×156");
+}
+async function tableReferences() {
+  if (!references.has(tablePair)) {
+    const load = Promise.all(
+      tablePins.map(async ([name, pin]) => {
+        const bytes = readFileSync(
+          new URL("../frames/T01-" + name + ".jpg", import.meta.url),
+        );
+        if (hash(bytes) !== pin) throw Error("桌心素材版本不符");
+        return rgb(
+          bytes,
+          "crop=276:156:456:218,scale=48:48:flags=area",
+          48,
+          48,
+        );
+      }),
+    );
+    references.set(tablePair, load);
+  }
+  return references.get(tablePair);
+}
 const references = new Map();
 
 function rgb(bytes, filter, width, height) {
@@ -173,5 +211,31 @@ export async function checkScene(
   }
   if (approved && !approved.some((ref) => compatible(pixels, ref, w, h)))
     throw Error("受控区域变化超出已复核的两帧");
+  return pixels;
+}
+
+// Require different, uniquely matched views for the local review. After
+// approval the live pixels must also match that same reviewed view.
+export async function checkTablePair(jpeg, box, { index, approved }) {
+  const [x, y, r, b] = box;
+  const w = r - x,
+    h = b - y;
+  if (w !== 276 || h !== 156) throw Error("桌心尺寸不符");
+  const refs = await tableReferences();
+  const preview = await rgb(jpeg, "scale=48:48:flags=area", 48, 48);
+  const ids = [0, 1].filter(
+    (i) => matches(preview, refs[i]) && texture(preview, refs[i]),
+  );
+  if (ids.length !== 1 || (approved === undefined && ids[0] !== index))
+    throw Error("受控桌心内容或双帧顺序不符");
+  const pixels = await rgb(jpeg, "null", w, h);
+  if (
+    approved !== undefined &&
+    (!Array.isArray(approved) ||
+      approved.length !== 2 ||
+      approved[ids[0]]?.length !== pixels.length ||
+      !compatible(pixels, approved[ids[0]], w, h))
+  )
+    throw Error("桌心超出复核范围");
   return pixels;
 }
