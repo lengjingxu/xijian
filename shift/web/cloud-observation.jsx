@@ -159,11 +159,14 @@ export function CloudObservation({ table, camera, now, notify }) {
       ) : (
         <>
           <p>
-            {scopes[grant.purposes[id]]} · 本次授权余 {camera.remaining} 帧
+            {grant.panorama
+              ? "模拟餐厅全景与同帧局部"
+              : scopes[grant.purposes[id]]}{" "}
+            · 本次授权余 {camera.remaining} 帧
           </p>
           <small>
-            发送裁图和脱敏摘要，可能计费。连续观察最多 5
-            分钟，每帧至多两次请求。
+            {grant.panorama ? "发送全景、局部和脱敏摘要" : "发送裁图和脱敏摘要"}
+            ，可能计费。连续观察最多 5 分钟，每帧至多两次请求。
           </small>
         </>
       )}

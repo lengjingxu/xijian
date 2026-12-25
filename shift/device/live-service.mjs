@@ -1,3 +1,4 @@
+import { panoramaCamera } from "./live-panorama.mjs";
 import { randomUUID } from "node:crypto";
 import { hash } from "../../edge-runtime/device.mjs";
 import {
@@ -24,17 +25,31 @@ export function createLiveService({
   readCamera,
   screenProfile,
   tableScene,
+  panorama,
 }) {
   if (!host) throw Error("需要松果 CAM 地址");
-  const camera = calibratedCamera({
-    host,
-    user,
-    clock,
-    readCamera,
-    timeoutMs: 12000,
-    screenProfile,
-    tableScene,
-  });
+  if (
+    panorama !== undefined &&
+    (!panorama ||
+      !panorama.device?.startsWith("maixcam2@" + host + "#") ||
+      readCamera ||
+      screenProfile ||
+      tableScene ||
+      !key)
+  )
+    throw Error("餐厅全景需独立授权和云端配置");
+  const camera =
+    panorama !== undefined
+      ? panoramaCamera(panorama)
+      : calibratedCamera({
+          host,
+          user,
+          clock,
+          readCamera,
+          timeoutMs: 12000,
+          screenProfile,
+          tableScene,
+        });
   return {
     connect: (snapshot) => liveStation({ camera, key, clock, snapshot }),
   };
@@ -251,7 +266,14 @@ export function liveStation({ camera, key, clock, snapshot }) {
         vision: visionModel,
         visionAt: clock(),
       });
-      const response = await recognizeLive(jpeg, key, { purpose, signal });
+      const focus = layout.panorama ? layout.targets[id] : undefined;
+      const response = await recognizeLive(jpeg, key, {
+        purpose,
+        signal,
+        focus,
+        detail: layout.details?.[id],
+        ...(focus ? { current: fresh } : {}),
+      });
       if (!fresh()) return { status: "stale" };
       if (
         response.error ||
@@ -270,7 +292,11 @@ export function liveStation({ camera, key, clock, snapshot }) {
       const streak = advanceEvidence(s.streak, sample, facts);
       const event = s.book.prepare(sample, facts, clock());
       const input = {
-        facts: { ...facts, stable: streak?.stable === true },
+        facts: {
+          ...facts,
+          ...(focus ? { panorama: true, plated: response.facts.plated } : {}),
+          stable: streak?.stable === true,
+        },
         ...business,
         history: event.history,
         review: event.review,
@@ -319,12 +345,16 @@ export function liveStation({ camera, key, clock, snapshot }) {
         completedAt: now,
         jpeg,
         temperature_c: sample.temperature_c,
+        ...(focus ? { panorama: layout.panorama, focus } : {}),
         vision: {
           model: response.responseModel,
           ms: response.ms,
           requested: response.requested,
           facts: response.facts,
           sentSha: digest,
+          ...(focus
+            ? { detail: response.detail, detailSha: response.detailSha }
+            : {}),
           requestSha: response.bodySha,
         },
         result: {

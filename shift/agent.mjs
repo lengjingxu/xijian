@@ -220,6 +220,28 @@ export function protect(input, decision) {
     if (facts.surface !== "tea" && decision.action === "chase")
       return verdict("manual", "桌面不能证明仍在等菜，请核对待上菜品。");
   }
+  // A speculative explanation must not become an actionable POS alert.
+  // Keep the original answer in the receipt even when its text is vetoed.
+  if (
+    facts.live &&
+    facts.panorama &&
+    (decision.action === "manual" ||
+      decision.action === "monitor" ||
+      decision.action === "wait")
+  ) {
+    const mismatch =
+      facts.plated === true &&
+      facts.surface === "dishes" &&
+      order.served === 0 &&
+      order.pending > 0;
+    if (
+      !mismatch &&
+      /漏记|送达|已上菜|画面与订单|订单[有无]*(异常|矛盾|冲突)/u.test(
+        decision.reason,
+      )
+    )
+      return verdict("wait", "缺少画面与订单不符的证据，暂不提示送达。");
+  }
   const pending =
     seat.task && !["cancelled", "closed", "clear"].includes(seat.task);
   const allowed = {
@@ -267,6 +289,16 @@ export function protect(input, decision) {
 // Only live requests use the new contract. Historical judgments remain
 // verifiable against the exact original instructions and inputs.
 function instructionsFor(input) {
+  if (input.facts?.live && input.facts.panorama && input.history)
+    return [
+      '/no_think 只返回 JSON {"action":"英文代码","reason":"不超过45字的中文现场依据及建议","after":整数秒5到300}。只建议核实，不派单，不断言离席、结账或全部送达。当前座位以本椅画面为准，稳定只指多帧一致，历史登记不表示现在有人。',
+      input.review
+        ? "已有复查。仅评估本椅变化，忽略餐具和订单。已稳定回座时选 withdraw（现在撤回并取消，不等到期）。仍空且暂离计时已到、空椅持续满120秒选 departure（发布核实离席卡）。已有卡且未回座或计时未到且仍空时选 wait。未稳定先等，不明确可选 manual。"
+        : input.history.previouslySeated && input.facts.relation === "vacant"
+          ? "你负责席位观察。只评估当前椅子与之前的座位变化。若曾稳定在座且现在稳定空椅、没有复查，选 away 安排两分钟复查。未稳定选 wait，遮挡不清选 manual。不得据此确认离席。"
+          : "本桌无待处理复查。根据当前画面与订单选 wait、manual、monitor、chase。未稳定请 wait。看不清可 manual 核实桌况。稳定在座且明确见成菜、已登记上菜为零且有待上，建议 manual 核对送达与漏记。仅茶具或未用餐具且稳定在座、已超时、未催才可 chase。空椅且有用过餐具，manual 核实收台条件。无异常 monitor。待上和登记为零本身不矛盾，未明确见菜不得称冲突或漏记。",
+      "理由只写当前证据和下一步，不要重复规则，绝不可反转本椅占用状态。",
+    ].join("");
   if (input.facts?.live && input.history)
     return (
       instructions +
@@ -277,8 +309,73 @@ function instructionsFor(input) {
         " 实机约束优先。stable 不为 true 时等待复核。起身、遮挡、看不清选 manual。不可单凭颜色、餐具、人数或残留推断已上菜。超时仍待上且稳定就座，只有 surface 为 tea 且未催才可 chase。dishes 且已上为零时选 manual 核对送达，不得认定上齐。"
     : instructions;
 }
+export function decisionInput(input) {
+  const { facts: f, history: h, review: r, order: o, seat: s } = input;
+  if (!f?.live || !f.panorama || !h) return input;
+  return {
+    当前画面: {
+      目标座位: !f.visible
+        ? "看不清"
+        : {
+            supported: "有人坐在本椅",
+            vacant: "本椅空置",
+            uncertain: "不确定",
+          }[f.relation],
+      桌面: !f.visible
+        ? "看不清"
+        : {
+            dishes: "看见成菜",
+            tea: "仅茶具或未用餐具",
+            clean: "桌面清空",
+            remnants: "用过的杯盘或残留",
+            unknown: "看不清",
+          }[f.surface],
+      明确看见成菜: f.visible ? f.plated : null,
+      残留: f.visible ? f.remains : null,
+      桌面与座位组合稳定: f.stable,
+    },
+    座位连续证据: {
+      曾经确认过在座: h.previouslySeated,
+      本次连续证据:
+        !f.visible || f.seated == null
+          ? "不确定"
+          : (h.stable ? "稳定" : "尚未稳定的") + (f.seated ? "在座" : "空椅"),
+      本状态连续帧: h.frames,
+      当前座位状态稳定: h.stable,
+      连续空椅秒: h.emptySeconds,
+    },
+    已有复查: r
+      ? r.state === "away"
+        ? { 状态: "暂离计时", 暂离计时已到: r.due, 剩余秒: r.secondsToReview }
+        : {
+            状态: {
+              published: "核实离席卡已发布且有效",
+              expired: "原卡已过期",
+              pending: "复查待核",
+            }[r.state],
+          }
+      : { 状态: "无复查" },
+    登记桌次: s ? "已有桌次" : null,
+    模拟订单:
+      o?.state === "ordered"
+        ? {
+            已登记上菜数: o.served,
+            待登记数: o.pending,
+            超时: o.overdue,
+            已催: o.chased,
+            核款: o.paid,
+          }
+        : o,
+  };
+}
 export const fingerprint = (input) =>
-  hash(JSON.stringify({ model, instructions: instructionsFor(input), input }));
+  hash(
+    JSON.stringify({
+      model,
+      instructions: instructionsFor(input),
+      input: decisionInput(input),
+    }),
+  );
 export function unpack(raw) {
   try {
     return JSON.parse(raw.trim().replace(/^\x60{3}(json)?\s*|\x60{3}$/g, ""));
@@ -295,7 +392,10 @@ export async function consult(input, key, { signal } = {}) {
     max_tokens: 2800,
     chat_template_kwargs: { enable_thinking: false },
     messages: [
-      { role: "user", content: instructions + "\n" + JSON.stringify(input) },
+      {
+        role: "user",
+        content: instructions + "\n" + JSON.stringify(decisionInput(input)),
+      },
     ],
   });
   const start = Date.now();

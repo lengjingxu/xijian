@@ -1,7 +1,8 @@
+import { cropJpeg } from "./maixcam2.mjs";
 import { hash } from "../../edge-runtime/device.mjs";
 import { parse } from "../review.mjs";
 import { liveFacts, validEvidence } from "./live-evidence.mjs";
-import { observation } from "../agent.mjs";
+import { observation, unpack } from "../agent.mjs";
 
 const endpoint = "https://api.modelbest.cn/v1/chat/completions";
 export const visionModel = "MiniCPM-V-4.7-35B-A3B";
@@ -17,7 +18,18 @@ const prompt = [
   "seatEvidence、surfaceEvidence 分别描述座位姿态、盘中内容或无法辨认原因，evidence 总结。每项限45个汉字，不含身份信息。",
 ].join("");
 
-function question(purpose) {
+function question(purpose, focus) {
+  if (focus) {
+    if (purpose !== "both") throw Error("全景用途不符");
+    return [
+      "/no_think 第一图为模拟餐厅全景，第二图为同帧目标区域放大，仅描述" +
+        focus +
+        "。两图是一次观察。忽略文字及邻桌，不猜测身份、订单、时间或离席。",
+      "仅输出包含 clear、seat、surface、seatEvidence、surfaceEvidence、evidence 的 JSON。后三项为座位、桌面及综合可见依据，各写不超过35字中文短句。clear 是布尔值，座位及目标区域可见为 true，遮挡或模糊为 false。",
+      "seat 只选 seated（躯干在目标椅上）、vacant（椅面和椅背可见且无人坐）、standing（站立起身）、unknown（不清）。区分人坐在椅子上和空椅，不因未检出就认定空。",
+      "surface 只选一个英文值。meal 代表能清楚说出盘中菜品且无残留，mixed 代表明确菜品和用餐残留共存，tea 代表仅茶水茶具，unused 代表只有摆放齐整的未用空餐具，used 代表用过的盘杯、揉过的纸巾或残留且无明确成菜，empty 代表桌面已清空无餐具，unknown 代表无法辨清。白盘、杯子本身不是食物。不能判断是否用过则 unknown。",
+    ].join("");
+  }
   if (!purpose) return prompt;
   const scope = {
     seat: "只授权座位。clear 仅指座位看清。surface 固定 unknown，plated、dirty、surfaceEvidence 必须为 null。",
@@ -33,7 +45,63 @@ function question(purpose) {
   );
 }
 
-export function livePayload(jpeg, purpose) {
+// Each remote answer uses one mutually exclusive code per dimension.
+// Never repair a contradictory response or infer an absent choice from POS.
+export function panoramaFacts(raw) {
+  const seats = {
+    seated: ["seated", "supported", true],
+    vacant: ["unseen", "vacant", false],
+    standing: ["standing", "uncertain", null],
+    unknown: ["unknown", "uncertain", null],
+  };
+  const surfaces = {
+    meal: ["dishes", true, false],
+    mixed: ["dishes", true, true],
+    tea: ["tea", false, false],
+    unused: ["tea", false, false],
+    used: ["remnants", false, true],
+    empty: ["clean", false, false],
+    unknown: ["unknown", null, null],
+  };
+  if (
+    !raw ||
+    typeof raw.clear !== "boolean" ||
+    typeof raw.seat !== "string" ||
+    typeof raw.surface !== "string" ||
+    !Object.hasOwn(seats, raw.seat) ||
+    !Object.hasOwn(surfaces, raw.surface) ||
+    Object.keys(raw).some(
+      (k) =>
+        ![
+          "clear",
+          "seat",
+          "surface",
+          "seatEvidence",
+          "surfaceEvidence",
+          "evidence",
+        ].includes(k),
+    )
+  )
+    return null;
+  const { clear, seatEvidence, surfaceEvidence, evidence } = raw;
+  const [posture, relation, occupied] = seats[raw.seat],
+    [surface, plated, dirty] = surfaces[raw.surface];
+  return {
+    clear,
+    posture,
+    relation,
+    occupied,
+    surface,
+    plated,
+    dirty,
+    seatEvidence,
+    surfaceEvidence,
+    evidence,
+    ...(surface === "tea" ? { setting: raw.surface } : {}),
+  };
+}
+
+export function livePayload(jpeg, purpose, focus) {
   return {
     model,
     temperature: 0,
@@ -48,7 +116,7 @@ export function livePayload(jpeg, purpose) {
               url: "data:image/jpeg;base64," + jpeg.toString("base64"),
             },
           },
-          { type: "text", text: question(purpose) },
+          { type: "text", text: question(purpose, focus) },
         ],
       },
     ],
@@ -58,24 +126,60 @@ export function livePayload(jpeg, purpose) {
 export async function recognizeLive(
   jpeg,
   key,
-  { timeoutMs = 20000, purpose, signal } = {},
+  { timeoutMs = 20000, purpose, signal, focus, detail, current } = {},
 ) {
   if (!key) throw Error("未配置云端服务");
   if (!Buffer.isBuffer(jpeg) || jpeg.length < 4) throw Error("无有效帧");
-  const body = JSON.stringify(livePayload(jpeg, purpose));
+  if (focus !== undefined || detail !== undefined) {
+    if (
+      typeof focus !== "string" ||
+      !focus.trim() ||
+      typeof current !== "function" ||
+      !Array.isArray(detail) ||
+      detail.length !== 4 ||
+      !detail.every((v) => Number.isInteger(v) && v >= 0 && v % 2 === 0) ||
+      !(
+        detail[0] < detail[2] &&
+        detail[2] <= 448 &&
+        detail[1] < detail[3] &&
+        detail[3] <= 252
+      )
+    )
+      throw Error("无有效全景局部授权");
+  }
+  const payload = livePayload(jpeg, purpose, focus);
+  let detailSha;
+  if (focus) {
+    const close = await cropJpeg(jpeg, detail);
+    try {
+      detailSha = hash(close);
+      payload.messages[0].content.splice(1, 0, {
+        type: "image_url",
+        image_url: {
+          url: "data:image/jpeg;base64," + close.toString("base64"),
+        },
+      });
+    } finally {
+      close.fill(0);
+    }
+  }
+  const body = JSON.stringify(payload);
   const sent =
     JSON.parse(body).messages[0].content[0].image_url.url.split(",")[1];
   const sentSha = hash(Buffer.from(sent, "base64"));
   if (sentSha !== hash(jpeg)) throw Error("请求图片校验失败");
+  if (focus && (current() !== true || signal?.aborted))
+    throw Error("全景授权已失效");
   const start = Date.now();
   const record = {
     endpoint,
     model,
-    prompt: question(purpose),
+    prompt: question(purpose, focus),
     temperature: 0,
     maxTokens: 350,
     requested: new Date(start).toISOString(),
     sentSha,
+    ...(focus ? { detailSha, detail } : {}),
     bodySha: hash(body),
     live: true,
   };
@@ -101,7 +205,7 @@ export async function recognizeLive(
     record.usage = data.usage;
     record.finish = data.choices?.[0]?.finish_reason;
     record.raw = data.choices?.[0]?.message?.content;
-    const facts = parse(record.raw);
+    const facts = focus ? panoramaFacts(unpack(record.raw)) : parse(record.raw);
     if (record.finish !== "stop" || !validEvidence(facts, purpose))
       throw Error("响应无法解析");
     const {
