@@ -11,7 +11,12 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 // Offline-only server capability. Not an HTTP route, environment switch
 // or camera provider. Its output never enters the live upload pipeline.
 export { createStoreSurvey, storeSource } from "./device/store-geometry.mjs";
-export function startServer({ readCamera, screenProfile, tableScene } = {}) {
+export function startServer({
+  readCamera,
+  screenProfile,
+  tableScene,
+  panorama,
+} = {}) {
   if (import.meta.main) process.chdir(root);
   const port = Number(process.env.PORT || 5167);
   let host;
@@ -30,7 +35,7 @@ export function startServer({ readCamera, screenProfile, tableScene } = {}) {
   if (vision !== undefined && (mode !== "live" || vision !== "cloud"))
     throw Error("实机仅支持 SHIFT_MODE=live SHIFT_VISION=cloud");
   if (
-    tableScene !== undefined &&
+    (tableScene !== undefined || panorama !== undefined) &&
     (mode !== "live" || process.env.STORE_DB !== ":memory:")
   )
     throw Error("专用桌心场景仅限隔离实机内存库");
@@ -43,6 +48,7 @@ export function startServer({ readCamera, screenProfile, tableScene } = {}) {
     readCamera,
     screenProfile,
     tableScene,
+    panorama,
   };
   const live = mode !== "live" ? null : createLiveService({ ...options, key });
 
@@ -88,7 +94,7 @@ export function startServer({ readCamera, screenProfile, tableScene } = {}) {
       });
     return stopping;
   }
-  return { server, shutdown };
+  return { server, shutdown, ...(panorama ? { service } : {}) };
 }
 if (import.meta.main) {
   const { shutdown } = startServer();
