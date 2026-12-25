@@ -1,10 +1,10 @@
 // macOS private evidence writer for the guarded local tool. Never imported
 // by the web service. Each successful write is independent of later frames.
 import { execFile } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tablePair } from "./controlled-scene.mjs";
-import { controlledSource, gray } from "./live-calibration.mjs";
+import { claimPreview } from "./table-preview.mjs";
+import { gray } from "./live-calibration.mjs";
 import { hash } from "../../edge-runtime/device.mjs";
 
 function annotate(jpeg, receipt) {
@@ -29,7 +29,7 @@ function annotate(jpeg, receipt) {
     "disk",
     "0",
     "-size",
-    "632x560",
+    "632x608",
     "xc:#112d38",
     "-font",
     "/System/Library/Fonts/STHeiti Medium.ttc",
@@ -57,14 +57,27 @@ function annotate(jpeg, receipt) {
     "rectangle 36,115 596,435",
     "-stroke",
     "none",
-    ...text(22, 450, "#f2ca71", "仅本机预览  ·  待本人确认  ·  未送模"),
+    ...text(22, 449, "#f2ca71", "仅本人本机查看 · 内容未核验 · 禁止外发"),
     ...text(
       18,
-      491,
+      487,
       "white",
-      "绿框为后期标注的裁切边界，原图 276 × 156，无模型判断",
+      "待本人复核 · 未送模 · 未识别 · 绿框仅标注裁切边界",
     ),
-    ...text(16, 527, "#bad9e0", "JPEG SHA-256    " + sha256.slice(0, 28)),
+    ...text(
+      17,
+      523,
+      "#f2ca71",
+      receipt.anomalies.length
+        ? "参照差异  " + receipt.anomalies.join("、")
+        : "未发现参照差异，仍须本人核对",
+    ),
+    ...text(
+      16,
+      563,
+      "#bad9e0",
+      "276 × 156   JPEG SHA-256    " + sha256.slice(0, 28),
+    ),
     "-strip",
     "png:-",
   ];
@@ -84,7 +97,7 @@ function annotate(jpeg, receipt) {
           e ||
           data.length < 24 ||
           data.readUInt32BE(16) !== 632 ||
-          data.readUInt32BE(20) !== 560
+          data.readUInt32BE(20) !== 608
         )
           return fail();
         resolve(data);
@@ -98,22 +111,9 @@ function annotate(jpeg, receipt) {
 export function privatePreviewFiles(root) {
   // Require a fresh directory under an operator-selected private parent.
   mkdirSync(root, { mode: 0o700 });
-  return async (crop, receipt, check) => {
+  return async (crop, ticket, check) => {
+    const receipt = claimPreview(crop, ticket, check);
     const { frameId, sha256 } = receipt;
-    if (
-      !/^F[1-9]\d*$/.test(frameId) ||
-      receipt.type !== "local-preview" ||
-      receipt.source !== controlledSource ||
-      receipt.tableScene !== tablePair ||
-      receipt.id !== "T01" ||
-      receipt.purpose !== "table" ||
-      receipt.pending !== true ||
-      receipt.sent !== false ||
-      receipt.sendCrops !== false ||
-      receipt.localOnly !== true ||
-      hash(crop) !== sha256
-    )
-      throw Error("预览凭据无效");
     const decoded = await gray(crop, 276, 156);
     decoded.fill(0);
     if (hash(crop) !== sha256) throw Error("原图摘要不符");
@@ -124,14 +124,21 @@ export function privatePreviewFiles(root) {
         flag: "wx",
         flush: true,
       });
-    check();
-    mkdirSync(dest, { mode: 0o700 });
-    save("original.jpg", crop);
-    save("receipt.json", JSON.stringify(receipt, null, 2));
     const copy = await annotate(crop, receipt);
     try {
+      if (hash(crop) !== sha256) throw Error("原图摘要不符");
       check();
-      save("annotated.png", copy);
+      mkdirSync(dest, { mode: 0o700 });
+      try {
+        save("original.jpg", crop);
+        save("annotated.png", copy);
+        save("receipt.json", JSON.stringify(receipt, null, 2));
+        check();
+      } catch (error) {
+        // Only this newly created frame directory belongs to this attempt.
+        rmSync(dest, { recursive: true, force: true });
+        throw error;
+      }
     } finally {
       copy.fill(0);
     }
