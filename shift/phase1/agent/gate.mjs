@@ -10,8 +10,8 @@ export const id = (value) =>
   !Object.hasOwn(Object.prototype, value);
 export const time = (value) => Number.isSafeInteger(value) && value >= 0;
 const gray = (value) => Number.isInteger(value) && value >= 0 && value <= 255;
-const difference = (before, after) =>
-  after.reduce((count, value, index) => count + (Math.abs(value - before[index]) > 8 ? 1 : 0), 0) /
+export const difference = (before, after, threshold = 8) =>
+  after.reduce((count, value, index) => count + (Math.abs(value - before[index]) > threshold ? 1 : 0), 0) /
   after.length;
 
 export function cropDigest(frame, region) {

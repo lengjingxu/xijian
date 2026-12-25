@@ -123,10 +123,15 @@ export function livePayload(jpeg, purpose, focus) {
   };
 }
 
+const sequencePrompt = [
+  "/no_think 图1到图3为同一张餐桌的三个不同采样时刻。分别检查每一图的本桌及左右座椅。只返回 JSON 对象，frames 为严格按顺序的三个对象的数组。每个对象的字段必须有 clear、seat、surface、seatEvidence、surfaceEvidence、evidence。后三个字段分别用简短中文写座位依据、桌面依据和小结，每个最多18字。不要推测身份、订单、时间、离席或使用其他帧补齐遮挡。",
+  "clear 为布尔值，能看清桌面及座位为 true。seat 取 seated（清楚可见至少一人坐在本桌）、vacant（椅子可见且确实无人）、standing（明显起身或站立）、unknown（不确定）。",
+  "surface 取 meal（能指出菜品与盛器）、mixed（成菜与残留共存）、tea（仅茶水茶具）、unused（仅整齐未用餐具）、used（用过的杯盘、纸巾或残食）、empty（裸桌，无任何餐具）、unknown（看不清）。空碗盘不算成菜，餐盘杯碗仍在不能说已清空。",
+].join("");
 export async function recognizeLive(
   jpeg,
   key,
-  { timeoutMs = 20000, purpose, signal, focus, detail, current } = {},
+  { timeoutMs = 20000, purpose, signal, focus, detail, current, series } = {},
 ) {
   if (!key) throw Error("未配置云端服务");
   if (!Buffer.isBuffer(jpeg) || jpeg.length < 4) throw Error("无有效帧");
@@ -148,6 +153,26 @@ export async function recognizeLive(
       throw Error("无有效全景局部授权");
   }
   const payload = livePayload(jpeg, purpose, focus);
+  if (series) {
+    if (
+      focus ||
+      purpose !== "both" ||
+      typeof current !== "function" ||
+      !Array.isArray(series) ||
+      series.length !== 3 ||
+      series[2] !== jpeg ||
+      new Set(series.map((b) => hash(b))).size !== 3
+    )
+      throw Error("分桌序列不符");
+    payload.max_tokens = 960;
+    payload.messages[0].content = [
+      ...series.map((b) => ({
+        type: "image_url",
+        image_url: { url: "data:image/jpeg;base64," + b.toString("base64") },
+      })),
+      { type: "text", text: sequencePrompt },
+    ];
+  }
   let detailSha;
   if (focus) {
     const close = await cropJpeg(jpeg, detail);
@@ -165,18 +190,20 @@ export async function recognizeLive(
   }
   const body = JSON.stringify(payload);
   const sent =
-    JSON.parse(body).messages[0].content[0].image_url.url.split(",")[1];
+    JSON.parse(body).messages[0].content[series ? 2 : 0].image_url.url.split(
+      ",",
+    )[1];
   const sentSha = hash(Buffer.from(sent, "base64"));
   if (sentSha !== hash(jpeg)) throw Error("请求图片校验失败");
-  if (focus && (current() !== true || signal?.aborted))
+  if ((focus || series) && (current() !== true || signal?.aborted))
     throw Error("全景授权已失效");
   const start = Date.now();
   const record = {
     endpoint,
     model,
-    prompt: question(purpose, focus),
+    prompt: series ? sequencePrompt : question(purpose, focus),
     temperature: 0,
-    maxTokens: 350,
+    maxTokens: payload.max_tokens,
     requested: new Date(start).toISOString(),
     sentSha,
     ...(focus ? { detailSha, detail } : {}),
@@ -205,7 +232,23 @@ export async function recognizeLive(
     record.usage = data.usage;
     record.finish = data.choices?.[0]?.finish_reason;
     record.raw = data.choices?.[0]?.message?.content;
-    const facts = focus ? panoramaFacts(unpack(record.raw)) : parse(record.raw);
+    if (series) {
+      const v = unpack(record.raw);
+      if (
+        !Array.isArray(v?.frames) ||
+        v.frames.length !== 3 ||
+        record.finish !== "stop"
+      )
+        throw Error("响应无法解析");
+      record.series = v.frames.map(panoramaFacts);
+      if (!record.series.every((x) => validEvidence(x, purpose)))
+        throw Error("响应无法解析");
+    }
+    const facts = series
+      ? record.series[2]
+      : focus
+        ? panoramaFacts(unpack(record.raw))
+        : parse(record.raw);
     if (record.finish !== "stop" || !validEvidence(facts, purpose))
       throw Error("响应无法解析");
     const {

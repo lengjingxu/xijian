@@ -1,3 +1,4 @@
+import { tableChange, rules } from "./table-change.mjs";
 import { panoramaCamera } from "./live-panorama.mjs";
 import { randomUUID } from "node:crypto";
 import { hash } from "../../edge-runtime/device.mjs";
@@ -58,7 +59,10 @@ export function createLiveService({
 // A run has one owner and no independent background capture. A foreground
 // request must consume each observation, even for continuous observation.
 export function liveStation({ camera, key, clock, snapshot }) {
-  const sessions = new Map(),
+  // Pixel baselines belong to the camera grant, not to POS versions.
+  // Discard in-flight images and all business facts on an order update.
+  const gates = new Map(),
+    sessions = new Map(),
     trace = [];
   let next = 0,
     closed = false,
@@ -86,6 +90,8 @@ export function liveStation({ camera, key, clock, snapshot }) {
     );
   }
   function discard(s) {
+    s.gate?.clear();
+    s.controller?.abort();
     if (flight?.s === s) flight.controller.abort();
     if (watch?.s === s) watch = null;
     sessions.delete(s.id);
@@ -96,6 +102,7 @@ export function liveStation({ camera, key, clock, snapshot }) {
   }
   function reset() {
     for (const s of sessions.values()) discard(s);
+    gates.clear();
     watch = null;
     remaining = 0;
   }
@@ -173,6 +180,24 @@ export function liveStation({ camera, key, clock, snapshot }) {
       watching: watch?.s.id,
       recent: structuredClone(trace),
       calibration: camera.status(),
+      ...(camera.status().zones
+        ? {
+            local: {
+              rules,
+              rows: Object.fromEntries(
+                [...sessions]
+                  .filter(([, s]) => s.local)
+                  .map(([id, s]) => [
+                    id,
+                    {
+                      ...structuredClone(s.local),
+                      review: s.book.view(clock()).review,
+                    },
+                  ]),
+              ),
+            },
+          }
+        : {}),
       tables: list,
     };
   }
@@ -195,7 +220,7 @@ export function liveStation({ camera, key, clock, snapshot }) {
     if (watch && flight?.s === watch.s) flight.controller.abort();
     watch = null;
   }
-  async function run(s, info, signal) {
+  async function run(s, info, signal, group) {
     const { id, visit, version, revision, row, config } = info;
     const before = s.job;
     const base = {
@@ -208,7 +233,7 @@ export function liveStation({ camera, key, clock, snapshot }) {
     s.job = { ...base, status: "running" };
     const fresh = () => {
       if (watch && (clock() < watch.start || clock() >= watch.until)) stop();
-      return !signal.aborted && valid(s);
+      return !signal.aborted && valid(s) && (!group || clock() < s.scanUntil);
     };
     let stage = "采集",
       details = {},
@@ -217,11 +242,34 @@ export function liveStation({ camera, key, clock, snapshot }) {
     trace.push(attempt);
     if (trace.length > budget) trace.shift();
     try {
-      const sample = await camera.capture(id, revision);
+      const sample = group ? group.at(-1) : await camera.capture(id, revision);
       if (!fresh()) return { status: "stale" };
       const layout = camera.requireRegion(id, revision);
       const { at, seq, digest, device, crop, jpeg, purpose } = sample;
       const age = () => clock() - at;
+      if (
+        group &&
+        (!layout.zones ||
+          group.length !== 3 ||
+          at - group[0].at < rules.span ||
+          clock() - group[0].at > 15000 ||
+          new Set(group.map((x) => x.digest)).size !== 3 ||
+          group.some(
+            (x, i) =>
+              x.id !== id ||
+              x.device !== device ||
+              x.revision !== revision ||
+              x.source !== controlledSource ||
+              x.purpose !== "both" ||
+              JSON.stringify(x.crop) !== JSON.stringify(layout.regions[id]) ||
+              hash(x.jpeg) !== x.digest ||
+              s.seen.has(x.digest) ||
+              x.at < layout.approvedAt ||
+              x.at <= (i ? group[i - 1].at : s.at) ||
+              x.seq <= (i ? group[i - 1].seq : s.seq),
+          ))
+      )
+        throw Error("分桌采样无效");
       if (
         sample.source !== controlledSource ||
         layout.source !== controlledSource ||
@@ -233,7 +281,7 @@ export function liveStation({ camera, key, clock, snapshot }) {
         JSON.stringify(layout.regions[id]) !== JSON.stringify(crop) ||
         !Number.isSafeInteger(at) ||
         !Number.isSafeInteger(seq) ||
-        at < base.startedAt ||
+        (!group && at < base.startedAt) ||
         age() < 0 ||
         age() > 15000 ||
         at <= s.at ||
@@ -253,8 +301,17 @@ export function liveStation({ camera, key, clock, snapshot }) {
         return { status: "unchanged" };
       }
       s.seen.add(digest);
+      if (group) for (const x of group) s.seen.add(x.digest);
       const token = hash(
-        JSON.stringify([version, device, purpose, crop, seq, at, digest]),
+        JSON.stringify([
+          version,
+          device,
+          purpose,
+          crop,
+          seq,
+          at,
+          group ? group.map((x) => x.digest) : digest,
+        ]),
       );
       details = { at, seq, token, digest, device, crop, purpose };
       const business = context(row, at, config);
@@ -270,7 +327,7 @@ export function liveStation({ camera, key, clock, snapshot }) {
       const response = await recognizeLive(jpeg, key, {
         purpose,
         signal,
-        focus,
+        ...(group ? { series: group.map((x) => x.jpeg) } : { focus }),
         detail: layout.details?.[id],
         ...(focus ? { current: fresh } : {}),
       });
@@ -289,8 +346,19 @@ export function liveStation({ camera, key, clock, snapshot }) {
         throw Error();
       }
       const facts = liveFacts(response.facts, purpose);
-      const streak = advanceEvidence(s.streak, sample, facts);
-      const event = s.book.prepare(sample, facts, clock());
+      const votes = group?.map((x, i) => ({
+        at: x.at,
+        seq: x.seq,
+        digest: x.digest,
+        facts: liveFacts(response.series[i], purpose),
+      }));
+      const streak = votes
+        ? votes.reduce(
+            (previous, v) => advanceEvidence(previous, v, v.facts),
+            null,
+          )
+        : advanceEvidence(s.streak, sample, facts);
+      const event = s.book.prepare(sample, facts, clock(), votes);
       const input = {
         facts: {
           ...facts,
@@ -347,6 +415,17 @@ export function liveStation({ camera, key, clock, snapshot }) {
         temperature_c: sample.temperature_c,
         ...(focus ? { panorama: layout.panorama, focus } : {}),
         vision: {
+          ...(group
+            ? {
+                series: group.map((x, i) => ({
+                  streamFrame: x.streamFrame,
+                  frameDigest: x.frameDigest,
+                  at: x.at,
+                  digest: x.digest,
+                  facts: response.series[i],
+                })),
+              }
+            : {}),
           model: response.responseModel,
           ms: response.ms,
           requested: response.requested,
@@ -405,17 +484,138 @@ export function liveStation({ camera, key, clock, snapshot }) {
       attempt.completedAt = clock();
       attempt.stage = stage;
       attempt.status ??= "stale";
-      if (signal.aborted && valid(s) && s.job?.status === "running") {
+      if (
+        (signal.aborted || (group && clock() >= s.scanUntil)) &&
+        valid(s) &&
+        s.job?.status === "running"
+      ) {
         s.job = { id, status: "offline", message: "已停止观察" };
         s.streak = null;
         s.book.interrupt();
       }
     }
   }
+  function session(info, grant) {
+    let s = sessions.get(info.id);
+    if (!s) {
+      if (grant.zones && gates.get(info.id)?.revision !== grant.revision)
+        gates.set(info.id, { revision: grant.revision, gate: tableChange() });
+      s = {
+        id: info.id,
+        version: info.version,
+        seen: new Set(),
+        at: 0,
+        seq: 0,
+        book: seatReview({ ...info, until: grant.until }),
+        ...(grant.zones
+          ? {
+              gate: gates.get(info.id).gate,
+              scanUntil: grant.approvedAt + 300000,
+            }
+          : {}),
+      };
+      sessions.set(info.id, s);
+    }
+    return s;
+  }
+  // The guarded host can request a new local sample, never select a
+  // target table, supply a crop or force a submission. At most one batch.
+  async function scan(revision) {
+    if (closed || !key) throw Error("分桌观察不可用");
+    timer();
+    const grant = camera.status();
+    if (!grant.zones || !revision || revision !== grant.revision)
+      throw Error("需授权四桌分区");
+    if (flight || camera.busy || clock() < next) return { status: "limited" };
+    if (!remaining || clock() - grant.approvedAt >= 300000)
+      throw Error("本次分桌观察已结束");
+    next = clock() + 3000;
+    const entries = Object.keys(grant.zones).map((id) => {
+      const info = current(id);
+      return { info, s: session(info, grant) };
+    });
+    const task = (flight = {});
+    task.promise = (async () => {
+      const samples = await camera.scan(revision);
+      const rows = await Promise.all(
+        entries.map(async ({ info, s }, i) => {
+          const { id } = info,
+            x = samples[i];
+          if (
+            !valid(s) ||
+            id !== x.id ||
+            clock() - grant.approvedAt >= 300000
+          ) {
+            x.jpeg.fill(0);
+            return { id, status: "stale" };
+          }
+          const { group, ...gate } = s.gate.accept(x);
+          const local = (s.local = {
+            ...gate,
+            at: x.at,
+            last: s.local?.last,
+            status: "local",
+            frame: x.streamFrame,
+          });
+          if (!group) return { id, ...local };
+          const previous = s.job;
+          s.controller = new AbortController();
+          const series = group.map(({ at, seq, digest, streamFrame }) => ({
+            at,
+            seq,
+            digest,
+            streamFrame,
+          }));
+          try {
+            if (
+              !remaining ||
+              (previous?.status === "offline" && clock() < previous.next)
+            ) {
+              local.status = "limited";
+              return { id, ...local };
+            }
+            remaining--;
+            local.status = "running";
+            const result = await run(s, info, s.controller.signal, group);
+            local.status = result.status;
+            const job = s.job;
+            if (result.status === "ready") {
+              local.last = {
+                at: x.at,
+                seat: job.vision.facts.posture,
+                surface: job.vision.facts.surface,
+                action: job.result.decision.action,
+                accepted: job.result.final.title,
+              };
+            } else local.last = null;
+            return { id, ...local, series };
+          } finally {
+            for (const entry of group)
+              if (s.job?.jpeg !== entry.jpeg) entry.jpeg.fill(0);
+            s.controller = null;
+          }
+        }),
+      );
+      return {
+        status: "scanned",
+        at: samples[0].at,
+        frame: samples[0].streamFrame,
+        rows,
+        remaining,
+      };
+    })();
+    try {
+      return await task.promise;
+    } finally {
+      flight = null;
+      if (!camera.status().revision) reset();
+    }
+  }
   async function refresh(id, revision, { action = "once", ticket } = {}) {
     if (!key) throw Error("云端未配置，未取帧");
     if (closed) throw Error("服务正在停止");
     const grant = camera.requireRegion(id, revision);
+    if (grant.zones) throw Error("分桌模式只能由本地变化触发");
     timer();
     const info = current(id);
     let s = sessions.get(id);
@@ -434,17 +634,7 @@ export function liveStation({ camera, key, clock, snapshot }) {
       return { status: "limited" };
     if (s?.job?.status === "offline" && s.job.next > now)
       return { status: "offline", message: s.job.message };
-    if (!s) {
-      s = {
-        id,
-        version: info.version,
-        seen: new Set(),
-        at: 0,
-        seq: 0,
-        book: seatReview({ ...info, until: grant.until }),
-      };
-      sessions.set(id, s);
-    }
+    s = session(info, grant);
     if (action === "start") {
       watch = {
         s,
@@ -481,6 +671,7 @@ export function liveStation({ camera, key, clock, snapshot }) {
     frame,
     calibrate,
     refresh,
+    scan,
     timer,
     invalidate,
     close,

@@ -6,7 +6,15 @@ import { hash } from "../../edge-runtime/device.mjs";
 import { cropJpeg } from "./maixcam2.mjs";
 import { controlledSource, gray } from "./live-calibration.mjs";
 
+import { features, zones } from "./table-change.mjs";
+const boardHash =
+  "6ec767aa7e52c3fde943c2ccd868108482bd1478828458240ff9fb8ce775757b";
 const scenes = {
+  zones: {
+    targets: Object.fromEntries(
+      Object.keys(zones([0, 0])).map((id) => [id, "本桌及本桌座位"]),
+    ),
+  },
   four: {
     assets: [
       "292f37e9e0b8e425fc652dcecfd95d69c73b340fb39770a6961600bca3b56eb1",
@@ -36,6 +44,7 @@ export const openPanorama = (station) =>
 export function panoramaCamera({
   scene,
   sendPanorama,
+  sendTables,
   controlled,
   device,
   read,
@@ -44,9 +53,12 @@ export function panoramaCamera({
   save,
   stream,
 }) {
+  const split = scene === "zones";
   if (
     !Object.hasOwn(scenes, scene) ||
-    sendPanorama !== true ||
+    (split
+      ? sendPanorama !== false || sendTables !== true || !stream
+      : sendPanorama !== true || sendTables === true) ||
     controlled !== true ||
     !/^maixcam2@[^#]+#[^#]+$/.test(device) ||
     ![read, guard, register, save].every((f) => typeof f === "function")
@@ -60,7 +72,7 @@ export function panoramaCamera({
   const owns = stream?.owns;
   if (
     continuous &&
-    (scene !== "hall" ||
+    ((!split && scene !== "hall") ||
       typeof streamId !== "string" ||
       !/^[0-9a-f]{32}$/.test(streamId) ||
       typeof owns !== "function")
@@ -149,7 +161,9 @@ export function panoramaCamera({
       const { at, sourceHash } = result;
       const m = frame.telemetry;
       if (
-        (continuous ? sourceHash !== movie : !assets.includes(sourceHash)) ||
+        (continuous
+          ? sourceHash !== (split ? boardHash : movie)
+          : !assets.includes(sourceHash)) ||
         frame.device !== device ||
         !m ||
         m.hostname !== device.split("#")[1] ||
@@ -207,6 +221,35 @@ export function panoramaCamera({
       if (continuous) {
         lastFrame = m.frame_no;
         lastDeviceAt = frame.at;
+      }
+      if (split && id) {
+        const order = ++seq,
+          rev = grant.revision;
+        const children = await Promise.all(
+          Object.entries(grant.zones).map(async ([key, area]) => {
+            const bytes = await cropJpeg(frame.jpeg, area.crop, {
+              native: true,
+            });
+            return {
+              id: key,
+              at,
+              device,
+              seq: order,
+              digest: hash(bytes),
+              revision: rev,
+              source: controlledSource,
+              crop: area.crop.slice(),
+              temperature_c: m.temp_mc / 1000,
+              purpose: "both",
+              grid: features(pixels, area),
+              jpeg: bytes,
+              streamFrame: lastFrame,
+              frameDigest: frame.digest,
+            };
+          }),
+        );
+        verify();
+        return children;
       }
       jpeg = await cropJpeg(frame.jpeg, crop, { native: true });
       const decoded = await gray(jpeg, 448, 252);
@@ -284,19 +327,28 @@ export function panoramaCamera({
       source: controlledSource,
       panorama: scene,
       targets: { ...targets },
-      details:
-        scene === "four"
-          ? {
-              T01: [0, 0, 220, 124],
-              T02: [226, 0, 448, 124],
-              T03: [0, 126, 220, 252],
-              T04: [226, 128, 448, 252],
-            }
-          : { T01: [224, 42, 374, 246] },
+      ...(split
+        ? { zones: zones(geometry.crop) }
+        : {
+            details:
+              scene === "four"
+                ? {
+                    T01: [0, 0, 220, 124],
+                    T02: [226, 0, 448, 124],
+                    T03: [0, 126, 220, 252],
+                    T04: [226, 128, 448, 252],
+                  }
+                : { T01: [224, 42, 374, 246] },
+          }),
       width: 640,
       height: 480,
       anchor: [80, 68, 116, 136],
-      regions: Object.fromEntries(ids.map((id) => [id, geometry.crop.slice()])),
+      regions: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          split ? zones(geometry.crop)[id].crop : geometry.crop.slice(),
+        ]),
+      ),
       purposes: Object.fromEntries(ids.map((id) => [id, "both"])),
     };
     return status();
@@ -309,7 +361,13 @@ export function panoramaCamera({
     requireRegion,
     revoke,
     calibrate,
+    async scan(revision) {
+      if (!split) throw Error("未授权分桌观察");
+      requireRegion("T01", revision);
+      return acquire("zones");
+    },
     capture(id, revision) {
+      if (split) throw Error("分桌观察禁止直传");
       requireRegion(id, revision);
       return acquire(id);
     },

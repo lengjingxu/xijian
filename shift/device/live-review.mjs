@@ -47,7 +47,7 @@ export function seatReview({ id, version, visit, revision, until }) {
       secondsToReview: Math.max(0, Math.ceil((r.dueAt - now) / 1000)),
     };
   }
-  function prepare(sample, facts, now) {
+  function prepare(sample, facts, now, series) {
     const { at, digest } = sample;
     const known =
       facts.visible &&
@@ -56,17 +56,34 @@ export function seatReview({ id, version, visit, revision, until }) {
       facts.purpose !== "table" &&
       facts.relation === (facts.seated ? "supported" : "vacant");
     const gap = lastAt != null && (at <= lastAt || at - lastAt >= 45000);
-    const continued = !gap && streak && streak.seated === facts.seated;
-    const candidate = !known
-      ? null
-      : {
-          seated: facts.seated,
-          start: continued ? streak.start : at,
-          votes: [
-            ...(continued ? streak.votes.filter((v) => at - v.at < 45000) : []),
-            { at, digest },
-          ],
-        };
+    const continued =
+      !series && !gap && streak && streak.seated === facts.seated;
+    // One authenticated response can carry per-image judgments. Local
+    // pixels never vote on vacancy. Require an unbroken, unanimous series.
+    const unanimous =
+      !series ||
+      series.every(
+        (x) =>
+          x.facts.visible &&
+          !x.facts.conflict &&
+          x.facts.seated === facts.seated &&
+          x.facts.relation === facts.relation,
+      );
+    const candidate =
+      !known || !unanimous
+        ? null
+        : {
+            seated: facts.seated,
+            start: continued ? streak.start : (series?.[0].at ?? at),
+            votes: series
+              ? series.map(({ at, digest }) => ({ at, digest }))
+              : [
+                  ...(continued
+                    ? streak.votes.filter((v) => at - v.at < 45000)
+                    : []),
+                  { at, digest },
+                ],
+          };
     const frames = candidate?.votes.length ?? 0;
     const spanSeconds = candidate
       ? Math.floor((at - candidate.votes[0].at) / 1000)
