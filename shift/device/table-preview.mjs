@@ -19,8 +19,44 @@ const scope = Object.freeze({
   id: "T01",
   purpose: "table",
   localOnly: true,
+  ownerOnly: true,
   sendCrops: false,
 });
+
+// The presenter defines one T01 projection. Its 14 px repeated border is
+// clearance only. Only the independent fiducials can move the first crop.
+const center = [190, 116, 466, 272],
+  fixedAnchor = [82, 68, 120, 154];
+function checkProjection(box, anchor, marks, locked) {
+  const corners = [marks.tl, marks.tr, marks.bl, marks.br];
+  for (const [i, edge] of center.entries()) {
+    const axis = i % 2 ? "y" : "x";
+    const shift = 2 * Math.round(corners.reduce((s, m) => s + m[axis], 0) / 8);
+    if (
+      (!locked && box[i] !== edge + shift) ||
+      Math.abs(anchor[i] - fixedAnchor[i] - marks.anchor[axis]) > 2 ||
+      corners.some((m) => 14 + (box[i] - edge - m[axis]) * (i < 2 ? 1 : -1) < 5)
+    )
+      throw Error("预览机位错位或越界");
+  }
+}
+
+// A JSON receipt (even a byte-for-byte copy) cannot initiate a file write.
+// Bind a single write to this frame, this in-process guard and this call.
+const issued = new WeakMap();
+export function claimPreview(crop, receipt, check) {
+  const issue = issued.get(receipt);
+  issued.delete(receipt);
+  if (
+    !issue ||
+    issue.check !== check ||
+    !same(receipt, issue.original) ||
+    hash(crop) !== issue.original.sha256
+  )
+    throw Error("预览凭据无效");
+  check();
+  return structuredClone(issue.original);
+}
 
 function anchorFeature(pixels, [l, t, r, b]) {
   const points = [];
@@ -132,6 +168,7 @@ export function createTablePreview({
             !p ||
             !Number.isFinite(p.score) ||
             p.score < 0.65 ||
+            p.score > 1 ||
             ["x", "y"].some(
               (a) =>
                 !Number.isInteger(p[a]) ||
@@ -142,6 +179,7 @@ export function createTablePreview({
         })
       )
         throw Error("预览机位错位或越界");
+      checkProjection(areas.T01, anchor, marks, first);
       const feature = anchorFeature(pixels, anchor);
       if (
         first &&
@@ -163,6 +201,16 @@ export function createTablePreview({
         throw Error("桌心像素不符");
       const comparisons = await previewDiagnostics(crop, index);
       check();
+      const diagnostic = comparisons[index];
+      const anomalies = Object.entries({
+        缩略纹理: diagnostic.thumbnailTexture,
+        横向结构: diagnostic.horizontalStructure,
+        纵向结构: diagnostic.verticalStructure,
+        色差: diagnostic.colorWithinLimit,
+        参照匹配: diagnostic.matches,
+      })
+        .filter(([, ok]) => !ok)
+        .map(([name]) => name);
       const receipt = {
         ...scope,
         session,
@@ -171,13 +219,23 @@ export function createTablePreview({
         box,
         sha256: hash(crop),
         deviceBinding: hash(JSON.stringify([session, device, frame.bootId])),
+        contentStatus: "unverified",
+        exportAllowed: false,
+        referenceIndex: index,
+        anomalies,
         pending: true,
         sent: false,
         comparisons,
       };
       // Publish one frame before scheduling the next. Never hand the writer
       // any unselected pixels or let a later error retract this receipt.
-      await store(crop, structuredClone(receipt), check);
+      const ticket = structuredClone(receipt);
+      issued.set(ticket, { original: receipt, check });
+      try {
+        await store(crop, ticket, check);
+      } finally {
+        issued.delete(ticket);
+      }
       if (!index)
         first = structuredClone({
           frameId,

@@ -73,10 +73,25 @@
 
 ## T01 本机看图
 
-受保护的测试窗在取帧前选择 `device/table-preview.mjs` 的 `createTablePreview`。仅接受 `{type:"local-preview",source:"controlled-v2",tableScene:"t01-center-v1",id:"T01",purpose:"table",localOnly:true,sendCrops:false}`。这个工具没有 HTTP 入口、模型凭据、发送方法或默认相机。正式复核失败时不会转入预览。
+拍摄前在受保护专窗明确选择「仅本人本机复核」，由专窗调用 `device/table-preview.mjs` 的 `createTablePreview`，请求须完整匹配以下内容。旧请求缺少 `ownerOnly: true` 会在读相机前被拒绝。没有 HTTP 入口、模型凭据、自动采集或发送方法。正式流程失败后不会切入预览。
 
-专窗提供固定设备、全程保护检查 `guard`、已记账的独占采集 `read`、独立标记配准 `register` 和本地写入器 `store`。仅在空闲、无远控、无遮挡时逐次调用 `next()`，任何中断或异常立即关闭，最多两次。固定参照、四边余量、同机同区、画面纹理及水平和垂直局部结构均须通过。两幅参照的色差与匹配结果只记入预览回执。结构检查不能保证检出所有同色或低对比度遮挡，不能替代专窗保护和本人看图。
+```json
+{
+  "type": "local-preview",
+  "source": "controlled-v2",
+  "tableScene": "t01-center-v1",
+  "id": "T01",
+  "purpose": "table",
+  "localOnly": true,
+  "ownerOnly": true,
+  "sendCrops": false
+}
+```
 
-在 Mac 上使用 `device/table-preview-files.mjs` 的 `privatePreviewFiles(root)`，新目录须位于私有存储内。本机使用 FFmpeg 和 ImageMagick。每张通过的 276×156 桌心单独保存 `original.jpg`、`annotated.png` 和 `receipt.json`，目录权限 0700，文件 0600。绿框只标裁切范围。原图不叠字，后帧失败不删除前帧。按会话、设备绑定、帧号、时间和原图 SHA-256 核对照片。
+专窗提供固定设备、全程有效的保护检查 `guard`、已记账的独占采集 `read`、独立标记配准 `register` 和私有写入器 `store`。仅在空闲、无远控、无其他窗口覆盖时逐次调用 `next()`，最多两次。设备与时序、固定参照、四角配准、四边余量、解码或裁图一致性异常时，立即停止并丢弃当前帧。第一张只允许按标记定位原定 276×156 桌心，第二张锁定同一范围。不能用桌面内容移动裁区。
 
-预览回执不能换取正式授权，不能把照片重放为新观测。本人看图后如另行同意送模，现有实机流程仍需新鲜双帧、严格内容校验及显式确认。授权最多 10 分钟，连续观察最多 5 分钟，每次观察重新采集校验。仅桌心不证明有人、无人或已送达。上述本地预览不产生模型判断。
+每帧 `comparisons` 独立列出与两幅参照的缩略纹理、横向结构、纵向结构、平均色差和匹配结果。`referenceIndex` 是计划参照的下标，`anomalies` 逐项列出与该参照的差异。差异不阻止本人本机看图，可能来自菜品变化、光照或局部遮挡，不能单凭这些量判断原因。即使全部相似，内容仍标记为未核验、未识别、禁止外发。标记和专窗保护无法证明桌心内没有异物。
+
+Mac 上使用 `device/table-preview-files.mjs` 的 `privatePreviewFiles(root)`，选择私有存储下的新目录。本机需要 FFmpeg 和 ImageMagick。写入器仅接受当次保护检查内签发的一次性凭据，单帧独立保存原始裁图 `original.jpg`、标注副本 `annotated.png` 和 `receipt.json`，不保存全帧。目录权限 0700，文件 0600。绿框只标裁切边界，原图不叠字。按会话、设备绑定、帧号、时间和 JPEG SHA-256 核对，后帧中止保留已完成的前帧。
+
+预览回执无法换取正式授权，预览照片不能重放为观测或触发业务动作。本人看图后如另行同意送模，正式流程仍需新鲜双帧、严格内容校验及显式确认。授权最多 10 分钟，连续观察最多 5 分钟，每次观察重新采集校验。桌心预览不证明在席、离席或已送达。

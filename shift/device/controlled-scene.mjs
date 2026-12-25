@@ -262,38 +262,44 @@ function differences(pixels, vertical) {
   return result;
 }
 
-// For private previews only. The live gate above never uses this result.
+// Owner-only diagnostics. Compute both axes even when the thumbnail differs.
+// These comparisons cannot certify a crop or authorize its use in live mode.
 export async function previewDiagnostics(jpeg, index) {
   const refs = await tableReferences();
-  const ref = refs[index];
-  if (!ref) throw Error("预览素材未绑定");
+  if (!refs[index]) throw Error("预览素材未绑定");
   const small = await rgb(jpeg, "scale=48:48:flags=area", 48, 48);
-  const pixels = await rgb(jpeg, "null", 276, 156);
+  let pixels, horizontal, vertical;
   try {
-    if (
-      !texture(small, ref.small) ||
-      ![false, true].every((vertical) =>
-        nativeStructure(
-          differences(pixels, vertical),
-          differences(ref.native, vertical),
+    pixels = await rgb(jpeg, "null", 276, 156);
+    horizontal = differences(pixels, false);
+    vertical = differences(pixels, true);
+    return refs.map(({ small: r, native }) => {
+      const mae =
+        small.reduce((sum, v, i) => sum + Math.abs(v - r[i]), 0) / small.length;
+      const thumbnailTexture = texture(small, r);
+      return {
+        mae: Number(mae.toFixed(3)),
+        colorWithinLimit: mae <= 30,
+        thumbnailTexture,
+        horizontalStructure: nativeStructure(
+          horizontal,
+          differences(native, false),
           276,
           156,
         ),
-      )
-    )
-      throw Error("桌心结构异常，检查错位或遮挡");
-    // Missing a colour match cannot authorize a transfer or suppress a preview.
-    return refs.map(({ small: r }) => ({
-      mae: Number(
-        (
-          small.reduce((sum, v, i) => sum + Math.abs(v - r[i]), 0) /
-          small.length
-        ).toFixed(3),
-      ),
-      matches: matches(small, r) && texture(small, r),
-    }));
+        verticalStructure: nativeStructure(
+          vertical,
+          differences(native, true),
+          276,
+          156,
+        ),
+        matches: matches(small, r) && thumbnailTexture,
+      };
+    });
   } finally {
     small.fill(0);
-    pixels.fill(0);
+    pixels?.fill(0);
+    horizontal?.fill(0);
+    vertical?.fill(0);
   }
 }
