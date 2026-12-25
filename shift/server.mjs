@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 
 import { execFileSync } from "node:child_process";
 const root = fileURLToPath(new URL(".", import.meta.url));
+// Offline-only server capability. Not an HTTP route, environment switch
+// or camera provider. Its output never enters the live upload pipeline.
+export { createStoreSurvey, storeSource } from "./device/store-geometry.mjs";
 export function startServer({ readCamera } = {}) {
   if (import.meta.main) process.chdir(root);
   const port = Number(process.env.PORT || 5167);
@@ -17,6 +20,8 @@ export function startServer({ readCamera } = {}) {
   if (!["replay", "cloud", "live"].includes(mode)) {
     throw Error("SHIFT_MODE 只能为 replay、cloud 或 live");
   }
+  if (process.env.SHIFT_SCENE !== undefined)
+    throw Error("禁止通过配置切换机位来源");
   const vision = process.env.SHIFT_VISION;
   if (vision === "local-seat")
     throw Error(

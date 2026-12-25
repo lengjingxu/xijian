@@ -45,6 +45,7 @@ async function setup(t, opts = {}) {
   const status = () =>
     active
       ? {
+          source: "controlled-v2",
           device: "bound",
           regions,
           purposes: { T01: "seat", T02: "seat" },
@@ -69,6 +70,7 @@ async function setup(t, opts = {}) {
         revision,
         seq: count,
         at: now,
+        source: "controlled-v2",
         device: "bound",
         purpose: "seat",
         crop: regions[id],
@@ -221,6 +223,8 @@ test("A different visit or withdrawn grant cannot carry forward a review", async
 for (const [field, patch] of Object.entries({
   id: { id: "T02" },
   device: { device: "other" },
+  source: { source: "store-layout-v1" },
+  missingSource: { source: undefined },
   scope: { purpose: "both" },
   digest: { digest: "wrong" },
   crop: { crop: regions.T02 },
