@@ -285,7 +285,11 @@ function associate(layout, rgb, y, view, previous) {
     }
     const physical = row.area.map(view.project),
       local = localQuad(c.quad, row.region);
-    const crop = innerBox(local, physical, view.metrics.residual);
+    const crop = innerBox(
+      local,
+      physical,
+      view.metrics.residual + view.metrics.disagreement,
+    );
     if (
       !crop ||
       outside(local) ||

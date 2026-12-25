@@ -256,3 +256,22 @@ test("门店校验不能进入受控实机通道，HTTP 标定来源和配置不
   process.env.SHIFT_SCENE = source;
   assert.throws(() => startServer(), /机位来源/);
 });
+
+test("参照残差可能跨过平移上限时整机暂停，不能沿用前一帧", async () => {
+  const p = fixture();
+  const rev = await p.grant();
+  p.choose({ dx: 15 });
+  const edge = await p.survey.sample(rev);
+  assert.equal(edge.registration.dx, 15);
+  const rgb = draw({ dx: 15 });
+  // One landmark drifts back by a pixel. The centre estimate remains
+  // below 15 px but the uncertainty extends past the limit.
+  const [l, t, r, b] = anchors[0];
+  for (let j = t; j < b; j++) {
+    const k = 3 * (640 * j + l + 15);
+    rgb.copyWithin(k - 3, k, k + (r - l) * 3);
+  }
+  p.choose({}, { rgb, digest: hash(rgb) });
+  await assert.rejects(p.survey.sample(rev), /参照偏差/);
+  assert.throws(() => p.survey.resolve(rev, edge.digest, "T08", "table"));
+});
