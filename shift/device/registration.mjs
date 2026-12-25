@@ -4,17 +4,19 @@ const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
 export function landmarkReference(pixels, w, h, boxes) {
   if (!Array.isArray(boxes) || boxes.length < 3 || boxes.length > 8)
     throw Error("至少需要三处独立固定参照");
-  const refs = boxes.map(([x, y, r, b]) => {
-    const p = [Math.floor((x + r) / 2), Math.floor((y + b) / 2)];
-    const data = [];
-    for (let j = -13; j <= 13; j += 2)
-      for (let i = -13; i <= 13; i += 2)
-        data.push(pixels[(p[1] + j) * w + p[0] + i]);
-    const m = mean(data),
-      sd = Math.sqrt(mean(data.map((v) => (v - m) ** 2)));
-    if (!(sd >= 15)) throw Error("参照纹理不足");
-    return { p, unit: data.map((v) => (v - m) / sd / data.length) };
-  });
+  const features = (step) =>
+    boxes.map(([x, y, r, b]) => {
+      const p = [Math.floor((x + r) / 2), Math.floor((y + b) / 2)];
+      const data = [];
+      for (let j = -13; j <= 13; j += step)
+        for (let i = -13; i <= 13; i += step)
+          data.push(pixels[(p[1] + j) * w + p[0] + i]);
+      const m = mean(data),
+        sd = Math.sqrt(mean(data.map((v) => (v - m) ** 2)));
+      if (!(sd >= 15)) throw Error("参照纹理不足");
+      return { p, unit: data.map((v) => (v - m) / sd / data.length) };
+    });
+  const refs = features(2);
   let spread = 0;
   for (const { p: a } of refs)
     for (const { p: b } of refs)
@@ -26,9 +28,9 @@ export function landmarkReference(pixels, w, h, boxes) {
           ),
         );
   if (spread < w * h * 0.08) throw Error("请分散布置固定参照");
-  return refs;
+  return { sparse: refs, dense: features(1) };
 }
-function locate({ p, unit }, data, w, h) {
+function locate({ p, unit }, data, w, h, step) {
   const radius = Math.ceil(17 + 0.16 * distance(p, [w / 2, h / 2]));
   const hits = [];
   function score(x, y) {
@@ -36,8 +38,8 @@ function locate({ p, unit }, data, w, h) {
       q = 0,
       t = 0,
       n = 0;
-    for (let j = y - 13; j <= y + 13; j += 2)
-      for (let i = j * w + x - 13; i <= j * w + x + 13; i += 2) {
+    for (let j = y - 13; j <= y + 13; j += step)
+      for (let i = j * w + x - 13; i <= j * w + x + 13; i += step) {
         const v = data[i];
         s += v;
         q += v * v;
@@ -95,7 +97,24 @@ function sample(buf, w, h, x, y) {
   );
 }
 export function registerView(refs, pixels, w, h) {
-  const targets = refs.map((ref) => locate(ref, pixels, w, h));
+  // Keep all original landmark checks. Inspect every pixel as well, so an
+  // even/odd ambiguity on the sparse lattice cannot silently move the crop.
+  const a = fit(refs.sparse, pixels, w, h, 2);
+  const b = fit(refs.dense, pixels, w, h, 1);
+  const disagreement = Math.max(
+    ...[
+      [0, 0],
+      [w, 0],
+      [w, h],
+      [0, h],
+    ].map((p) => distance(a.project(p), b.project(p))),
+  );
+  if (!(disagreement <= 1.5)) throw Error("参照采样结果不一致，请复标");
+  b.metrics.disagreement = disagreement;
+  return b;
+}
+function fit(refs, pixels, w, h, step) {
+  const targets = refs.map((ref) => locate(ref, pixels, w, h, step));
   const centroid = (ps) => [0, 1].map((i) => mean(ps.map((p) => p[i])));
   const [x, y] = centroid(refs.map((r) => r.p)),
     [u, v] = centroid(targets);
@@ -133,12 +152,27 @@ export function registerView(refs, pixels, w, h) {
     residual <= 1.5
   ))
     throw Error("多个参照不一致或移动超限，请复标");
+  // A point estimate just inside a limit is insufficient. If each fitted
+  // landmark has positional error <= e, the induced complex slope error
+  // is bounded by e * sum(radius) / sum(radius^2). Use the worst observed
+  // residual as a veto, not as proof that systematic errors are absent.
+  const error =
+    (residual * refs.reduce((sum, { p }) => sum + distance(p, [x, y]), 0)) / d;
+  const angular = (Math.asin(error / scale) * 180) / Math.PI;
+  const shift = residual + error * distance([x, y], [w / 2, h / 2]);
+  if (!(
+    scale - error >= 0.9 &&
+    scale + error <= 1.1 &&
+    Math.abs(degrees) + angular <= 3 &&
+    Math.max(Math.abs(dx), Math.abs(dy)) + shift <= 15
+  ))
+    throw Error("参照偏差可能跨越移动上限，请复标");
   // Verify every patch after registration, including illumination/texture.
   let minScore = 1;
   for (const { p, unit } of refs) {
     const values = [];
-    for (let j = -13; j <= 13; j += 2)
-      for (let i = -13; i <= 13; i += 2)
+    for (let j = -13; j <= 13; j += step)
+      for (let i = -13; i <= 13; i += step)
         values.push(sample(pixels, w, h, ...project([p[0] + i, p[1] + j])));
     const m = mean(values),
       sd = Math.sqrt(mean(values.map((v) => (v - m) ** 2)));
@@ -146,5 +180,16 @@ export function registerView(refs, pixels, w, h) {
     if (!(sd >= 15 && score >= 0.9)) throw Error("参照复核失败，请复标");
     minScore = Math.min(minScore, score);
   }
-  return { project, metrics: { dx, dy, scale, degrees, residual, minScore } };
+  return {
+    project,
+    metrics: {
+      dx,
+      dy,
+      scale,
+      degrees,
+      residual,
+      minScore,
+      margin: { scale: error, degrees: angular, translation: shift },
+    },
+  };
 }
