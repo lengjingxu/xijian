@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   neutralAt,
+  diagnoseNeutralBoards,
   measureScreenResponse,
   bindScreenResponse,
 } from "./screen-response.mjs";
@@ -56,6 +57,116 @@ function profile(curve = transfer) {
     second: board(true, curve),
   });
 }
+function neutralPair() {
+  return {
+    source: "controlled-v2",
+    table: "T01",
+    purpose: "seat",
+    region,
+    first: { ...board(false, (v) => v), kind: "neutral-fit" },
+    second: { ...board(true, (v) => v), kind: "neutral-held" },
+  };
+}
+// Independent, fixed pixel windows. Boundaries are exclusive.
+function offset(data, left, top, channel, delta) {
+  for (let y = top; y < top + 8; y++)
+    for (let x = left; x < left + 8; x++)
+      data.rgb[(y * w + x) * 3 + channel] += delta;
+}
+test("最差点保留两张板的行列、通道和带符号误差，首板超限仍独立诊断第二板", () => {
+  const pair = neutralPair();
+  // Top left: train black. Bottom right: held gray 192.
+  offset(pair.first, 7, 7, 0, 33);
+  offset(pair.second, 139, 252, 2, 35);
+  const stats = diagnoseNeutralBoards(pair);
+  const [a, b] = stats.checks;
+  assert.deepEqual(a.worst, {
+    row: 1,
+    column: 1,
+    gray: 0,
+    channel: "R",
+    signedError: 33,
+  });
+  assert.deepEqual(b.worst, {
+    row: 12,
+    column: 7,
+    gray: 192,
+    channel: "B",
+    signedError: 35,
+  });
+  for (const s of stats.checks) {
+    assert.equal(s.overPeak, 1);
+    assert.equal(s.ties, 1);
+    assert.equal(s.meanError, s.peakError / 252);
+  }
+  assert.throws(() => measureScreenResponse(pair), /独立灰阶/);
+  assert.throws(() => bindScreenResponse(stats, metadata), /独立灰阶/);
+});
+test("等于峰值上限时保留并列数，留出板多偏一个采样值就拒绝", () => {
+  const pair = neutralPair();
+  offset(pair.second, 7, 7, 1, -32);
+  offset(pair.second, 7, 7, 2, -32);
+  const a = diagnoseNeutralBoards(pair),
+    measured = measureScreenResponse(pair);
+  assert.deepEqual(
+    a.checks.map((c) => ({ avg: c.meanError, peak: c.peakError })),
+    measured.errors,
+  );
+  assert.equal(a.checks[1].ties, 2);
+  assert.equal(a.checks[1].overPeak, 0);
+  assert.equal(a.checks[1].worst.signedError, -32);
+  pair.second.rgb[(7 * w + 7) * 3 + 2]--;
+  const b = diagnoseNeutralBoards(pair);
+  assert.deepEqual(b.checks[0], a.checks[0]);
+  assert.equal(b.checks[1].overPeak, 1);
+  assert.deepEqual(b.checks[1].worst, {
+    row: 1,
+    column: 1,
+    channel: "B",
+    gray: 192,
+    signedError: -32 - 1 / 64,
+  });
+  assert.throws(() => measureScreenResponse(pair), /独立灰阶/);
+});
+test("受控灰阶诊断只给本地摘要，错误来源、帧序、机位或尺寸不产生输出", () => {
+  const p = neutralPair();
+  for (const invalid of [
+    { source: "store-layout-v1" },
+    { table: "T02" },
+    { purpose: "both" },
+    { first: { ...p.first, kind: "seat" } },
+    { second: { ...p.second, kind: "neutral-fit" } },
+    { second: { ...p.second, device: "b".repeat(64) } },
+    { second: { ...p.second, at: 1000 } },
+    { second: { ...p.second, rgb: Buffer.alloc(1) } },
+    { region: [206, 40, 361, 308] },
+  ])
+    assert.throws(
+      () => diagnoseNeutralBoards({ ...p, ...invalid }),
+      /独立灰阶/,
+    );
+  p.first.rgb[(7 * w + 7) * 3] = 255;
+  offset(p.second, 7, 7, 0, 40);
+  const stats = diagnoseNeutralBoards(p);
+  assert.deepEqual(stats.checks[0].noisiest, {
+    row: 1,
+    column: 1,
+    channel: "R",
+    gray: 0,
+  });
+  assert.deepEqual(stats.checks[1].widestGap, {
+    row: 1,
+    column: 1,
+    channel: "R",
+    lowChannel: "G",
+    gray: 192,
+  });
+  assert.doesNotMatch(
+    JSON.stringify(stats),
+    /rgb|device|curves|lut|at":|region|Buffer|\[\d/,
+  );
+  assert.throws(() => measureScreenResponse(p), /独立灰阶/);
+});
 const ff = (args, input) =>
   execFileSync("ffmpeg", ["-v", "error", ...args, "-frames:v", "1", "pipe:1"], {
     input,

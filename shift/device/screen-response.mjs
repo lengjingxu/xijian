@@ -3,6 +3,9 @@
 // accepted as a calibration target. Nothing here transforms the outgoing JPEG.
 const pending = new WeakMap();
 const axes = [0, 1, 2];
+const maxSd = 9,
+  maxGap = 36,
+  maxPeak = 32;
 const knots = [0, 42, 85, 128, 170, 213, 255];
 const validation = [19, 61, 106, 149, 192, 232, 245];
 const reject = () => {
@@ -22,21 +25,22 @@ function samples(data, w, h, holdout) {
     for (let x = 0; x < 7; x++) {
       const col = Math.floor(((x + 0.5) * w) / 7),
         row = Math.floor(((y + 0.5) * h) / 12);
+      const sd = [];
       const channels = axes.map((c) => {
         const v = [];
         for (let j = row - 4; j < row + 4; j++)
           for (let i = col - 4; i < col + 4; i++)
             v.push(data[3 * (w * j + i) + c]);
         const a = mean(v);
-        if (Math.sqrt(mean(v.map((z) => (z - a) ** 2))) > 9) reject();
+        sd.push(Math.sqrt(mean(v.map((z) => (z - a) ** 2))));
         return a;
       });
-      if (Math.max(...channels) - Math.min(...channels) > 36) reject();
-      points.push({ input: neutralAt(x, y, holdout), channels });
+      const gap = Math.max(...channels) - Math.min(...channels);
+      points.push({ input: neutralAt(x, y, holdout), channels, sd, gap });
     }
   return points;
 }
-export function measureScreenResponse({ first, second, region }) {
+function validatePair({ first, second, region }) {
   if (
     !Array.isArray(region) ||
     region.length !== 4 ||
@@ -61,18 +65,15 @@ export function measureScreenResponse({ first, second, region }) {
     second.at - first.at > 30000
   )
     reject();
-  const train = samples(first.rgb, w, h, false);
+  return { w, h };
+}
+function fitCurve(train) {
   const curves = axes.map((c) =>
     knots.map((v) =>
       median(train.filter((p) => p.input === v).map((p) => p.channels[c])),
     ),
   );
   const lut = curves.map((curve) => {
-    if (curve[0] > 85 || curve[6] < 176 || curve[6] - curve[0] < 116) reject();
-    for (let j = 1; j < 7; j++) {
-      const step = curve[j] - curve[j - 1];
-      if (step < 5 || step > 72) reject();
-    }
     return Array.from({ length: 256 }, (_, n) => {
       const i = knots.findIndex((k) => k >= n);
       return i === 0
@@ -82,15 +83,37 @@ export function measureScreenResponse({ first, second, region }) {
               (knots[i] - knots[i - 1]);
     });
   });
+  return { curves, lut };
+}
+function residuals(points, lut) {
+  return points.flatMap((p) =>
+    axes.map((c) => p.channels[c] - lut[c][p.input]),
+  );
+}
+function checkedSamples(data, w, h, holdout) {
+  const points = samples(data, w, h, holdout);
+  if (points.some((p) => p.gap > maxGap || p.sd.some((s) => s > maxSd)))
+    reject();
+  return points;
+}
+export function measureScreenResponse({ first, second, region }) {
+  const { w, h } = validatePair({ first, second, region });
+  const train = checkedSamples(first.rgb, w, h, false);
+  const { curves, lut } = fitCurve(train);
+  for (const curve of curves) {
+    if (curve[0] > 85 || curve[6] < 176 || curve[6] - curve[0] < 116) reject();
+    for (let j = 1; j < 7; j++) {
+      const step = curve[j] - curve[j - 1];
+      if (step < 5 || step > 72) reject();
+    }
+  }
   // Independent order and intermediate tones. Never learn from this split.
-  const held = samples(second.rgb, w, h, true);
+  const held = checkedSamples(second.rgb, w, h, true);
   const errors = [train, held].map((rows) => {
-    const e = rows.flatMap((p) =>
-      axes.map((c) => Math.abs(lut[c][p.input] - p.channels[c])),
-    );
+    const e = residuals(rows, lut).map(Math.abs);
     const avg = mean(e),
       peak = Math.max(...e);
-    if (avg > 12 || peak > 32) reject();
+    if (avg > 12 || peak > maxPeak) reject();
     return { avg, peak };
   });
   const profile = Object.freeze({ errors, curves });
@@ -101,6 +124,77 @@ export function measureScreenResponse({ first, second, region }) {
     lut,
   });
   return profile;
+}
+
+// Local preflight only. No profile, storage, HTTP fields or camera access.
+// Describe both boards even when the first one would stop measurement.
+export function diagnoseNeutralBoards({
+  source,
+  table,
+  purpose,
+  first,
+  second,
+  region,
+}) {
+  if (
+    source !== "controlled-v2" ||
+    table !== "T01" ||
+    purpose !== "seat" ||
+    first?.kind !== "neutral-fit" ||
+    second?.kind !== "neutral-held"
+  )
+    reject();
+  const { w, h } = validatePair({ first, second, region });
+  const train = samples(first.rgb, w, h, false);
+  const { curves, lut } = fitCurve(train);
+  const held = samples(second.rgb, w, h, true);
+  const checks = [train, held].map((points, i) => {
+    // One-based row/column in the chart, not coordinates of a device pixel.
+    function location(index) {
+      const n = Math.floor(index / 3);
+      return {
+        row: 1 + Math.floor(n / 7),
+        column: 1 + (n % 7),
+        channel: "RGB"[index % 3],
+        gray: points[n].input,
+      };
+    }
+    const signed = residuals(points, lut);
+    const abs = signed.map(Math.abs);
+    const sd = points.flatMap((p) => p.sd),
+      gaps = points.map((p) => p.gap);
+    const peakError = Math.max(...abs),
+      index = abs.indexOf(peakError);
+    const check = {
+      phase: i === 0 ? "fit" : "held",
+      maxSd: Math.max(...sd),
+      maxChannelGap: Math.max(...gaps),
+      meanError: mean(abs),
+      peakError,
+      overPeak: abs.filter((v) => v > maxPeak).length,
+      ties: abs.filter((v) => v === peakError).length,
+      worst: { ...location(index), signedError: signed[index] },
+    };
+    if (check.maxSd > maxSd) check.noisiest = location(sd.indexOf(check.maxSd));
+    if (check.maxChannelGap > maxGap) {
+      const n = gaps.indexOf(check.maxChannelGap),
+        c = points[n].channels;
+      check.widestGap = {
+        ...location(3 * n + c.indexOf(Math.max(...c))),
+        lowChannel: "RGB"[c.indexOf(Math.min(...c))],
+      };
+    }
+    return check;
+  });
+  const steps = curves.flatMap((c) => c.slice(1).map((v, i) => v - c[i]));
+  return {
+    checks,
+    maxBlack: Math.max(...curves.map((c) => c[0])),
+    minWhite: Math.min(...curves.map((c) => c[6])),
+    minSpan: Math.min(...curves.map((c) => c[6] - c[0])),
+    minStep: Math.min(...steps),
+    maxStep: Math.max(...steps),
+  };
 }
 export function bindScreenResponse(
   profile,
