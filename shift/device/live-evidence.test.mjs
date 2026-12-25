@@ -5,6 +5,7 @@ import { observation, protect } from "../agent.mjs";
 import { initial, sample, update } from "../core.mjs";
 import { floor } from "../floor.mjs";
 import { advanceEvidence, liveFacts, validEvidence } from "./live-evidence.mjs";
+import { protocol, credential, models } from "./fixtures/controlled.mjs";
 import { liveStation } from "./live-service.mjs";
 import { livePayload, recognizeLive } from "./live-vision.mjs";
 
@@ -20,8 +21,9 @@ const tea = {
   surfaceEvidence: "茶杯和空碗",
   evidence: "坐在桌边、仅见茶具空碗",
 };
+const { setting, ...withoutTea } = tea;
 const dish = {
-  ...tea,
+  ...withoutTea,
   surface: "dishes",
   plated: true,
   surfaceEvidence: "盘中盛有炒蔬菜",
@@ -143,6 +145,7 @@ test("正式请求只包含原裁图与盲问，拒绝旧结构或截断答复",
     ok: true,
     status: 200,
     json: async () => ({
+      model: models[0],
       choices: [
         { finish_reason: finish, message: { content: JSON.stringify(raw) } },
       ],
@@ -214,10 +217,29 @@ test("同一授权与订单下，稳定桌面分流。桌位、撤权与业务�
     update(view, { type: "arrive", id }, now - 1200000);
     update(view, { type: "order", id, items: sample }, now - 1080000);
   }
-  const status = () => ({ device: "local", revision, regions });
+  const status = () => ({
+    device: "local",
+    revision,
+    regions,
+    purposes: { T01: "both", T02: "both" },
+    until: now + 600000,
+  });
   const inputs = [];
+  const wire = protocol({
+    vision: (jpeg) => ({
+      ...(jpeg.toString().startsWith("T01:") ? tea : dish),
+      setting: jpeg.toString().startsWith("T01:") ? "tea" : null,
+      relation: "supported",
+    }),
+    decision: (input) => {
+      inputs.push(input);
+      return decision("chase");
+    },
+  });
+  t.mock.method(globalThis, "fetch", wire.intercept);
+  t.after(() => assert.deepEqual(wire.errors, []));
   const live = liveStation({
-    key: "offline",
+    key: credential,
     clock: () => now,
     snapshot: () => view,
     camera: {
@@ -235,24 +257,16 @@ test("同一授权与订单下，稳定桌面分流。桌位、撤权与业务�
           seq,
           digest: hash(jpeg),
           device: "local",
+          purpose: "both",
           revision,
           crop: regions[id],
           jpeg,
         };
       },
     },
-    visionRun: async (jpeg) => ({
-      facts: {
-        ...(jpeg.toString().startsWith("T01:") ? tea : dish),
-        stable: true,
-      },
-      sentSha: hash(jpeg),
-    }),
-    decide: async (input) => {
-      inputs.push(input);
-      return { raw: JSON.stringify(decision("chase")) };
-    },
   });
+  await live.calibrate({ type: "approve" });
+  revision = "one";
   t.after(() => live.close());
   async function read(id) {
     assert.equal((await live.refresh(id, revision)).status, "ready");
@@ -281,6 +295,7 @@ test("同一授权与订单下，稳定桌面分流。桌位、撤权与业务�
   update(view, { type: "serve", id: "T01", index: 0 }, now);
   assert.equal((await read("T01")).action, "wait");
   await live.calibrate({ type: "revoke" });
+  await live.calibrate({ type: "approve" });
   assert.equal((await read("T01")).action, "wait");
   assert.equal((await read("T02")).action, "wait");
 });

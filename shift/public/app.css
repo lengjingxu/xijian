@@ -1671,12 +1671,12 @@ dialog {
   }
 }
 
-.local-seat { margin: 14px 0; }
-.local-seat .seat-verdict { display: grid; gap: 4px; margin: 16px 0; }
-.local-seat .seat-verdict strong { font-size: 19px; }
-.local-seat p { margin: 6px 0; }
-.local-seat .seat-log { display: flex; gap: 16px; padding: 8px 0; border-top: 1px solid #e3e5e3; }
-.local-seat time { color: #596a72; font-variant-numeric: tabular-nums; }
+.cloud-observation { margin: 14px 0; }
+.cloud-observation .seat-verdict { display: grid; gap: 4px; margin: 16px 0; }
+.cloud-observation .seat-verdict strong { font-size: 19px; }
+.cloud-observation p { margin: 6px 0; }
+.cloud-observation .seat-log { display: flex; gap: 16px; padding: 8px 0; border-top: 1px solid #e3e5e3; }
+.cloud-observation time { color: #596a72; font-variant-numeric: tabular-nums; }
 @media(max-width:899px) {
-  .layout.live-desk .local-seat { grid-row: 2; margin: 0; }
+  .layout.live-desk .cloud-observation { grid-row: 2; margin: 0; }
 }

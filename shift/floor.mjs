@@ -114,6 +114,8 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
       return view();
     }
     if (!table) throw Error("未知桌号");
+    if (mode === "live" && type === "observe")
+      throw Error("实时观察只接受受控机位双模型结果");
     if (mode === "live" && type === "calibrate")
       throw Error("请使用松果 CAM 标定");
     const digest = createHash("sha256")
@@ -281,7 +283,7 @@ export function floor(path, mode, scenario, testClock, adapter = {}) {
     view: dashboard,
     station,
     live: adapter.live || null,
-    refresh: (id, revision) => station.refresh(id, revision),
+    refresh: (id, revision, options) => station.refresh(id, revision, options),
     image: (request) => {
       const id = request.split("/")[2];
       if (

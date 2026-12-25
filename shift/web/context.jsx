@@ -1,6 +1,9 @@
 import { useState } from "react";
 const terms = {
   manual: "人工核对",
+  away: "暂离复查",
+  departure: "核实离席",
+  withdraw: "撤回核实",
   wait: "等待",
   monitor: "继续观察",
   welcome: "安排接待",
@@ -158,52 +161,14 @@ export function DeskAdvice({ table, online, notify, live, camera, sync }) {
       set(false);
     }
   }
-  async function refresh() {
-    set(true);
-    try {
-      const response = await fetch("/live/refresh/" + table.id, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-region-version": region.revision,
-          "x-visit": table.version,
-        },
-        body: "{}",
-      });
-      const answer = await response.json();
-      if (response.ok && answer && answer.now >= 0) sync(answer);
-      notify(
-        !response.ok
-          ? answer?.error || "取帧失败"
-          : answer?.message ||
-              (answer?.status === "limited"
-                ? "取帧过快，稍后再试"
-                : answer?.status === "unsupported"
-                  ? "当前模式不取帧"
-                  : answer.status === "stale"
-                    ? "桌况已变化，结果未采用"
-                    : "已触发取帧"),
-      );
-    } catch {
-      notify("连接中断");
-    } finally {
-      set(false);
-    }
-  }
   return (
     <section className="desk-agent">
       <div className="line">
         <strong>本桌 Agent</strong>
-        {live ? (
-          <button disabled={busy || !!blocked} onClick={refresh}>
-            {busy ? "取帧中…" : "立即取帧 / 复评"}
+        {!live && online && (
+          <button disabled={busy} onClick={assess}>
+            {busy ? "复评中…" : "结合本桌复评"}
           </button>
-        ) : (
-          online && (
-            <button disabled={busy} onClick={assess}>
-              {busy ? "复评中…" : "结合本桌复评"}
-            </button>
-          )
         )}
       </div>
       {live && job?.result && (
@@ -252,20 +217,22 @@ export function DeskAdvice({ table, online, notify, live, camera, sync }) {
         <>
           <small>
             {live
-              ? "实机采集 · 实时云端"
+              ? "实机采集 · " + job.result.model + " · " + job.result.ms + " ms"
               : job.static
                 ? "前厅生成图 · 模拟关联"
                 : "授权采集样本"}{" "}
             · 云端决策
           </small>
           <p>
-            {job.result.input.facts.seated === null
+            {job.result.input.facts.seated === null ||
+            (live && !job.result.input.facts.visible)
               ? "占座未知"
               : job.result.input.facts.seated
-                ? "样本有人就座"
-                : "样本未见就座"}{" "}
+                ? "有人就座"
+                : "座位可见空置"}{" "}
             ·{" "}
-            {job.result.input.facts.remains === null
+            {job.result.input.facts.remains === null ||
+            (live && !job.result.input.facts.visible)
               ? "残留未知"
               : job.result.input.facts.remains
                 ? "桌面有残留"
@@ -276,15 +243,13 @@ export function DeskAdvice({ table, online, notify, live, camera, sync }) {
       ) : (
         <small>
           {{
-            ...(live ? { idle: "尚未取帧 · 点「立即取帧 / 复评」开始" } : {}),
+            ...(live ? { idle: "尚未取帧 · 请手动开始观察" } : {}),
             refresh: "席位或订单已更新 · 等待新帧",
             offline: job?.message || "暂时离线 · 等待重新取帧",
             running: "正在复评",
             duplicate: "未取得新帧",
           }[job?.status] ||
-            (live
-              ? "尚未取帧 · 点「立即取帧 / 复评」开始"
-              : "未绑定本桌次新画面")}
+            (live ? "尚未取帧 · 请手动开始观察" : "未绑定本桌次新画面")}
         </small>
       )}
     </section>

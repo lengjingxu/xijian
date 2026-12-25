@@ -52,7 +52,7 @@ export function cropJpeg(bytes, crop, { timeoutMs = 5000, native = false } = {})
         "-q:v", "3",
         "pipe:1",
       ],
-      { maxBuffer: 8 * 1024 * 1024, timeout: timeoutMs, encoding: "buffer", stdin: "pipe" },
+      { env: {PATH: process.env.PATH}, maxBuffer: 8 * 1024 * 1024, timeout: timeoutMs, encoding: "buffer", stdin: "pipe" },
       (error, stdout, stderr) => {
         if (error) {
           reject(Error("裁图失败" + (stderr ? ": " + stderr.toString().trim().slice(0, 120) : "")));
@@ -80,7 +80,7 @@ function ssh(host, user, args, timeout, source) {
         `${user}@${host}`,
         ...args,
       ],
-      { timeout, maxBuffer: 16 * 1024 * 1024 },
+      { env: { PATH:process.env.PATH, HOME:process.env.HOME, SSH_AUTH_SOCK:process.env.SSH_AUTH_SOCK }, timeout, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
           // 非零退出码也可能带着板端 JSON（例如 busy），交给 parseCapture 判定。
@@ -149,21 +149,21 @@ export async function captureMaixcam2({
   busyRetries = 2,
   retryMs = 800,
   reopen = false,
-  localSeat = false,
+  exclusive = false,
   saveDir,
   remote = "/tmp/xijian-maixcam2/capture.py",
 }) {
-  if (localSeat && saveDir) throw Error("本地座位模式禁止留图");
-  const remoteScript = localSeat ? "-" : await ensureRemoteScript({ host, user, remote });
+  if (exclusive && saveDir) throw Error("独占采集禁止留图");
+  const remoteScript = exclusive ? "-" : await ensureRemoteScript({ host, user, remote });
   const args = [
     `python3 ${remoteScript} --emit --width ${width} --height ${height} --quality ${quality}` +
-      (reopen ? " --reopen-check" : "") + (localSeat ? " --local-seat" : ""),
+      (reopen ? " --reopen-check" : "") + (exclusive ? " --exclusive" : ""),
   ];
   let lastError;
   for (let attempt = 0; attempt <= busyRetries; attempt++) {
     let stdout;
     try {
-      stdout = await ssh(host, user, args, timeoutMs, localSeat ? readFileSync(SCRIPT) : undefined);
+      stdout = await ssh(host, user, args, timeoutMs, exclusive ? readFileSync(SCRIPT) : undefined);
     } catch (error) {
       lastError = error;
       if (/busy/.test(error.message)) {
@@ -243,77 +243,6 @@ export async function captureMaixcam2({
   throw lastError || Error("板端采集失败");
 }
 
-export async function captureLocalVlm({
-  host,
-  user = "root",
-  imageRemote,
-  remote = "/tmp/xijian-maixcam2/local_vlm.py",
-  prompt,
-  timeoutMs = 90000,
-}) {
-  const local = fileURLToPath(new URL("./maixcam2_local_vlm.py", import.meta.url));
-  const source = readFileSync(local);
-  await new Promise((resolve, reject) => {
-    const proc = execFile(
-      "ssh",
-      [
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=3",
-        "-o",
-        "LogLevel=ERROR",
-        `${user}@${host}`,
-        `cat > ${remote} && chmod 755 ${remote} && echo READY`,
-      ],
-      { timeout: 8000 },
-      (error, stdout, stderr) => {
-        if (error || !stdout.includes("READY"))
-          reject(
-            Error(
-              "板端本地视觉脚本安装失败" +
-                (stderr ? ": " + stderr.trim().slice(0, 120) : ""),
-            ),
-          );
-        else resolve(remote);
-      },
-    );
-    proc.stdin.end(source);
-  });
-  const command =
-    `python3 ${remote} ${imageRemote}` + (prompt ? ` --prompt ${JSON.stringify(prompt)}` : "");
-  const stdout = await new Promise((resolve, reject) => {
-    execFile(
-      "ssh",
-      [
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=3",
-        "-o",
-        "LogLevel=ERROR",
-        `${user}@${host}`,
-        command,
-      ],
-      { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 },
-      (error, out, stderr) => {
-        if (error)
-          reject(
-            Error(
-              "板端本地视觉失败" +
-                (stderr ? ": " + stderr.trim().slice(0, 160) : ""),
-            ),
-          );
-        else resolve(out);
-      },
-    );
-  });
-  const marker = "XIJIAN_LOCAL_VLM ";
-  const line = stdout.split("\n").find((item) => item.startsWith(marker));
-  if (!line) throw Error("板端本地视觉无输出");
-  return JSON.parse(line.slice(marker.length));
-}
-
 export function rectToPixels(rect, width, height) {
   if (!Array.isArray(rect) || rect.length !== 4) throw Error("选区无效");
   const [x, y, w, h] = rect;
@@ -325,112 +254,4 @@ export function rectToPixels(rect, width, height) {
     Math.round((x + w) * width),
     Math.round((y + h) * height),
   ];
-}
-
-export function createMaixcam2Adapter({
-  host,
-  user = "root",
-  width = 640,
-  height = 480,
-  quality = 80,
-  timeoutMs = 12000,
-  busyRetries = 2,
-  reopen = false,
-  saveDir,
-  tables = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08"],
-  vision,
-  clock = Date.now,
-}) {
-  if (!host) throw Error("需要松果 CAM 地址（--host）");
-  const allowed = new Set(tables);
-  const log = [];
-  let seq = 0;
-  let lastAt = 0;
-  let lastDigest = null;
-  const history = [];
-  const adapter = {
-    log,
-    async capture(request) {
-      if (!allowed.has(request.id)) throw Error("桌号未授权");
-      const started = Date.now();
-      const frame = await captureMaixcam2({
-        host,
-        user,
-        width,
-        height,
-        quality,
-        timeoutMs,
-        busyRetries,
-        reopen,
-        saveDir,
-      });
-      const received = Date.now();
-      const crop = rectToPixels(request.rect, frame.width, frame.height);
-      const jpeg = await cropJpeg(frame.jpeg, crop);
-      const digest = hash(jpeg);
-      // 用宿主墙钟毫秒起步并保持严格递增，避免服务重启后旧游标把新帧误判为旧帧。
-      seq = Math.max(seq + 1, Date.now());
-      // station 用注入的宿主时钟判定帧龄；采集完成时取宿主时钟回填，板载时间单独留档。
-      const at = Math.max(lastAt + 1, Math.min(clock() - 1, received));
-      lastAt = at;
-      lastDigest = digest;
-      const entry = {
-        id: request.id,
-        visit: request.visit,
-        regionVersion: request.regionVersion,
-        rect: request.rect,
-        at,
-        seq,
-        digest,
-        jpeg,
-        source: "maixcam2",
-        meta: {
-          device: frame.device,
-          boot: frame.boot,
-          width: frame.width,
-          height: frame.height,
-          crop,
-          boardCapturedAt: frame.at,
-          boardSha256: frame.digest,
-          hostStartedAt: started,
-          hostReceivedAt: received,
-          telemetry: frame.telemetry,
-          saved: frame.saved,
-        },
-      };
-      history.push({ ...entry, jpeg: undefined });
-      log.push({ event: "capture", id: request.id, seq, at, digest, crop, telemetry: frame.telemetry });
-      return entry;
-    },
-    async authorize(frame) {
-      if (!allowed.has(frame.id)) return { allowed: false, reason: "桌号未授权" };
-      if (!frame.jpeg || hash(frame.jpeg) !== frame.digest)
-        return { allowed: false, reason: "帧哈希不匹配" };
-      if (!frame.meta?.telemetry?.camera_closed)
-        return { allowed: false, reason: "相机未确认释放" };
-      if (frame.meta.telemetry.busy_exists_after)
-        return { allowed: false, reason: "忙碌标记未释放" };
-      return {
-        allowed: true,
-        source: "maixcam2",
-        sample: {
-          id: "maixcam2-" + frame.id,
-          sha: frame.digest,
-          rect: frame.rect,
-          site: `maixcam2@${host}`,
-        },
-      };
-    },
-    async vision(sample, key) {
-      if (sample.sha && hash(sample.jpeg) !== sample.sha) throw Error("请求图片校验失败");
-      if (vision) return vision(sample, key);
-      const { recognizeLive } = await import("./live-vision.mjs");
-      return recognizeLive(sample.jpeg, key);
-    },
-    history,
-    get state() {
-      return { seq, lastAt, lastDigest };
-    },
-  };
-  return adapter;
 }

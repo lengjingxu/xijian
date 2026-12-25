@@ -2,19 +2,8 @@ import { randomUUID } from "node:crypto";
 import { stamp, visitOf } from "../station.mjs";
 import { createAgent } from "../phase1/agent/index.mjs";
 import { cropDigest, hash } from "../phase1/agent/gate.mjs";
-import { calibratedCamera } from "./live-calibration.mjs";
-import { captureMaixcam2 } from "./maixcam2.mjs";
 import { detectSeat } from "./seat-vision.mjs";
 import { seatTracker } from "./seat-tracker.mjs";
-
-export function readSeatCamera(options) {
-  return captureMaixcam2({
-    ...options,
-    localSeat: true,
-    busyRetries: 0,
-    timeoutMs: 9800,
-  });
-}
 
 // The seat policy reads the real visit, never creates or updates a bill.
 export function seatSnapshot(row, runId) {
@@ -191,10 +180,6 @@ function sessionFor(row, grant, clock) {
   };
 }
 
-export function createSeatService({ host, user, readCamera = readSeatCamera }) {
-  const camera = calibratedCamera({ host, user, readCamera });
-  return { connect: (snapshot) => seatStation({ camera, snapshot }) };
-}
 export function seatStation({
   camera,
   snapshot,
