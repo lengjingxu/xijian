@@ -4,104 +4,53 @@ import { execFileSync } from "node:child_process";
 import { hash } from "../../edge-runtime/device.mjs";
 import { floor } from "../floor.mjs";
 import { gray, validateLayout, tableIds } from "./live-calibration.mjs";
-import { createLiveService, liveStation } from "./live-service.mjs";
-import { livePayload } from "./live-vision.mjs";
-import { initial } from "../core.mjs";
+import { createLiveService } from "./live-service.mjs";
 
-const regions = { T01: [32, 128, 160, 256], T02: [176, 128, 304, 256] },
-  anchor = [16, 16, 96, 96];
-function chart(neighbor = 160, move = false) {
-  const input = Buffer.alloc(640 * 480, 48);
-  for (let y = 0; y < 480; y++)
-    for (let x = 0; x < 640; x++) {
-      if (y < 112)
-        input[y * 640 + x] =
-          ((x >> 4) + (y >> 4) + Number(move)) % 2 ? 20 : 240;
-      if (y >= 128 && y < 256 && x >= 32 && x < 160)
-        input[y * 640 + x] = x < 96 ? 70 : 120;
-      if (y >= 128 && y < 256 && x >= 176 && x < 304)
-        input[y * 640 + x] = neighbor;
-    }
-  return execFileSync(
-    "ffmpeg",
-    [
-      "-v",
-      "error",
-      "-s",
-      "640x480",
-      "-pix_fmt",
-      "gray",
-      "-f",
-      "rawvideo",
-      "-i",
-      "pipe:0",
-      "-frames:v",
-      "1",
-      "-q:v",
-      "2",
-      "-f",
-      "mjpeg",
-      "pipe:1",
-    ],
-    { input },
-  );
-}
+import {
+  chart,
+  shot,
+  anchor,
+  regions,
+  consent,
+  scope,
+  purposes,
+  protocol,
+  credential,
+  tea,
+  action,
+} from "./fixtures/controlled.mjs";
 const base = chart();
-function shot(jpeg, at) {
-  return {
-    jpeg,
-    at,
-    width: 640,
-    height: 480,
-    device: "test",
-    bootId: hash("boot"),
-    digest: hash(jpeg),
-    telemetry: {
-      camera_closed: true,
-      busy_acquired: true,
-      busy_released: true,
-      busy_exists_after: false,
-    },
-  };
-}
-const decide = async () => ({
-  model: "offline",
-  raw: JSON.stringify({ action: "monitor", after: 30, reason: "观察" }),
-});
-const vision = async (jpeg) => ({
-  model: "stub",
-  sentSha: hash(jpeg),
-  facts: { clear: true, occupied: true, dirty: false },
-});
 function fixture(t, opts = {}) {
   let now = 1800000000000,
     reads = 0;
   const sent = [];
   const clock = () => now;
+  const wire = protocol({
+    vision: async (jpeg, options) => {
+      sent.push(jpeg);
+      return opts.vision ? opts.vision(jpeg, options) : tea;
+    },
+    decision: opts.decision,
+  });
+  t.mock.method(globalThis, "fetch", wire.intercept);
+  t.after(() => assert.deepEqual(wire.errors, []));
   const live = createLiveService({
     host: "stub",
     clock,
-    key: "offline-only",
-    readCamera: async (args) => {
-      assert.ok(!("saveDir" in args));
-      return shot(base, ++reads);
-    },
-    visionRun: async (jpeg) => {
-      const body = livePayload(jpeg);
-      sent.push(
-        Buffer.from(
-          body.messages[0].content[0].image_url.url.split(",")[1],
-          "base64",
-        ),
-      );
-      return vision(jpeg);
-    },
-    decide,
-    ...opts,
+    key: opts.key ?? credential,
+    readCamera:
+      opts.readCamera ??
+      (async (args) => {
+        assert.ok(!("saveDir" in args));
+        assert.equal(args.exclusive, true);
+        return shot(base, ++reads);
+      }),
   });
   const app = floor(":memory:", "live", undefined, clock, { live });
   t.after(() => app.close());
-  const { calibrate, frame } = app.station;
+  const { frame } = app.station;
+  const calibrate = (event) =>
+    app.station.calibrate({ scope, purposes, ...event });
   const baseline = () => calibrate({ type: "baseline", localOnly: true });
   const review = async () =>
     calibrate({
@@ -111,11 +60,7 @@ function fixture(t, opts = {}) {
       regions,
     });
   const approve = async () =>
-    calibrate({
-      type: "approve",
-      token: (await review()).token,
-      authorize: true,
-    });
+    calibrate({ type: "approve", token: (await review()).token, ...consent });
   return {
     app,
     frame,
@@ -124,6 +69,7 @@ function fixture(t, opts = {}) {
     approve,
     calibrate,
     sent,
+    wire,
     advance: (ms) => (now += ms),
     reads: () => reads,
   };
@@ -190,9 +136,22 @@ test("Real JPEG crop: outbound bytes match published digest, independent neighbo
   let seq = 0,
     jpeg = base;
   const f = fixture(t, { readCamera: async () => shot(jpeg, ++seq) });
-  const { revision } = await f.approve();
+  const draft = await f.baseline();
+  jpeg = chart({ right: 145 });
+  const review = await f.calibrate({
+    type: "review",
+    token: draft.token,
+    anchor,
+    regions,
+  });
+  const { revision } = await f.calibrate({
+    type: "approve",
+    token: review.token,
+    ...consent,
+  });
+  jpeg = base;
   const fetchTable = async (id) => {
-    f.advance(4000);
+    f.advance(5000);
     const res = await f.app.refresh(id, revision);
     assert.equal(res.status, "ready");
     const frame = f.frame(id, res.token);
@@ -210,10 +169,14 @@ test("Real JPEG crop: outbound bytes match published digest, independent neighbo
   };
   const left = await fetchTable("T01"),
     right = await fetchTable("T02");
-  assert.ok(left.pixels[0] < left.pixels[127]);
-  jpeg = chart(225);
+  assert.equal(left.pixels.length, 128 * 128);
+  jpeg = chart({ right: 145, variation: 1 });
   f.advance(31000);
-  assert.equal((await fetchTable("T01")).digest, left.digest);
+  jpeg = chart({ right: 145 });
+  assert.equal((await f.app.refresh("T01", revision)).status, "unchanged");
+  assert.equal(f.app.view().camera.tables.T01.digest, left.digest);
+  jpeg = chart({ right: 145, variation: 1 });
+  assert.notEqual((await fetchTable("T01")).digest, left.digest);
   assert.notEqual((await fetchTable("T02")).digest, right.digest);
   assert.equal(f.frame("T01", left.token), null);
   assert.equal(JSON.stringify(f.app.view()).includes("jpeg"), false);
@@ -229,7 +192,7 @@ test("Wrong device, resolution, landmark, corrupt digest or replay cannot reach 
     { device: "other" },
     { bootId: hash("other") },
     { width: 600 },
-    { ...shot(chart(160, true), 1000) },
+    { ...shot(chart({ move: true }), 1000) },
     { digest: "bad" },
     { at: 1 },
   ]) {
@@ -246,11 +209,11 @@ test("Wrong device, resolution, landmark, corrupt digest or replay cannot reach 
 test("Delayed vision and changed visit, revision or revoked approval never publish", async (t) => {
   let release, waiting;
   const f = fixture(t, {
-    visionRun: async (jpeg) => {
+    vision: async (jpeg) => {
       release = Promise.withResolvers();
       waiting.resolve();
       await release.promise;
-      return vision(jpeg);
+      return tea;
     },
   });
   const { revision } = await f.approve();
@@ -259,7 +222,7 @@ test("Delayed vision and changed visit, revision or revoked approval never publi
     () => f.calibrate({ type: "revoke" }),
   ]) {
     waiting = Promise.withResolvers();
-    f.advance(4000);
+    f.advance(5000);
     const pending = f.app.refresh("T01", revision);
     await waiting.promise;
     assert.equal(f.app.view().camera.tables.T01, undefined);
@@ -271,7 +234,10 @@ test("Delayed vision and changed visit, revision or revoked approval never publi
 });
 
 test("Old URL immediately expires on order update, cancellation, recalibration or expiry", async (t) => {
-  const f = fixture(t);
+  let count = 0;
+  const f = fixture(t, {
+    readCamera: async () => shot(chart({ variation: count }), ++count),
+  });
   let { revision } = await f.approve();
   for (const change of [
     () => f.app.act({ type: "arrive", id: "T01", revision: 0 }),
@@ -279,7 +245,7 @@ test("Old URL immediately expires on order update, cancellation, recalibration o
     () => f.advance(45000),
     () => f.baseline(),
   ]) {
-    f.advance(4000);
+    f.advance(5000);
     const { token } = await f.app.refresh("T01", revision);
     assert.ok(f.frame("T01", token));
     await change();
@@ -292,7 +258,7 @@ test("Identity handoff, repeated frame suppression and bounded offline state", a
   const { revision } = await f.approve();
   const first = await f.app.refresh("T01", revision);
   assert.equal((await f.app.refresh("T01", revision)).status, "limited");
-  f.advance(4000);
+  f.advance(5000);
   assert.equal((await f.app.refresh("T01", revision)).status, "unchanged");
   assert.equal(f.sent.length, 1);
   assert.ok(f.frame("T01", first.token));
@@ -300,135 +266,90 @@ test("Identity handoff, repeated frame suppression and bounded offline state", a
   assert.equal(f.frame("T01", first.token), null);
 });
 
-test("Mismatched transmission digest never reaches decision", async (t) => {
-  let calls = 0;
+test("Digest corruption never reaches either model", async (t) => {
+  let seq = 0;
   const f = fixture(t, {
-    visionRun: async (jpeg) => ({ ...(await vision(jpeg)), sentSha: "wrong" }),
-    decide: async () => calls++,
+    readCamera: async () => ({
+      ...shot(base, ++seq),
+      ...(seq === 3 ? { digest: "wrong" } : {}),
+    }),
   });
   const { revision } = await f.approve();
-  assert.equal((await f.app.refresh("T01", revision)).status, "offline");
-  assert.equal(calls, 0);
+  assert.notEqual((await f.app.refresh("T01", revision)).status, "ready");
+  assert.equal(f.wire.calls.length, 0);
 });
 
-async function simulate(count, slow = false) {
-  let now = 1800000000000,
-    seq = 0;
-  const start = now,
-    clock = () => now,
-    rooms = initial(false, now);
-  const regions = Object.fromEntries(
-    tableIds.map((id, i) => [id, [i * 64, 0, i * 64 + 48, 48]]),
-  );
-  for (const row of rooms.tables) {
-    row.arrived = now;
-    row.rect = [];
+test("2000 timer ticks on 8 active tables cannot start an observation", async (t) => {
+  const f = fixture(t);
+  const { revision } = await f.approve();
+  for (const id of tableIds) f.app.act({ id, type: "arrive", revision: 0 });
+  for (let n = 0; n < 2000; n++) {
+    f.advance(100);
+    f.app.station.timer();
   }
-  const status = () => ({ device: "cam", revision: "rev", regions });
-  const times = tableIds.map(() => []),
-    waiting = [],
-    bytes = Buffer.from("synthetic");
-  let peak = 0;
-  const failed = new Set();
-  const station = liveStation({
-    camera: {
-      status,
-      requireRegion: status,
-      revoke() {},
-      capture: async (id, revision) => {
-        times[tableIds.indexOf(id)].push(now - start);
-        return {
-          id,
-          revision,
-          at: now,
-          seq: ++seq,
-          device: "cam",
-          crop: regions[id],
-          jpeg: bytes,
-          digest: hash(bytes),
-        };
-      },
-    },
-    snapshot: () => rooms,
-    key: "stub",
-    clock,
-    decide,
-    visionRun: (jpeg) =>
-      new Promise((resolve) => {
-        waiting.push({
-          at: now + (slow && times[0].at(-1) === now - start ? 46000 : 6500),
-          resolve: () => resolve(vision(jpeg)),
-        });
-        peak = Math.max(peak, waiting.length);
-      }),
-  });
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
-  while (seq < count && now - start < count * 10000) {
-    for (const item of waiting.filter((item) => item.at <= now)) {
-      waiting.splice(waiting.indexOf(item), 1);
-      item.resolve();
-    }
-    await flush();
-    const job = station.inspect("T01");
-    if (job?.status === "offline") failed.add(job.next);
-    station.timer();
-    await flush();
-    now += 500;
-  }
-  for (const item of waiting.sort((a, b) => a.at - b.at)) {
-    now = item.at;
-    item.resolve();
-    await flush();
-    const job = station.inspect("T01");
-    if (job?.status === "offline") failed.add(job.next);
-  }
-  assert.ok(
-    Object.keys(
-      station.state(
-        rooms.tables.map((r) => ({ ...r, station: station.inspect(r.id) })),
-      ).tables,
-    ).length <= 8,
+  assert.equal(f.reads(), 2);
+  assert.equal(f.wire.calls.length, 0);
+  const { ticket } = await f.app.refresh("T01", revision, { action: "start" });
+  assert.ok(ticket);
+  await assert.rejects(
+    f.app.refresh("T02", revision, { action: "next", ticket }),
   );
-  await station.close();
-  const gaps = times.flatMap((row) =>
-    row.slice(1).map((value, i) => value - row[i]),
+  await assert.rejects(
+    f.app.refresh("T01", revision, { action: "next", ticket: "wrong" }),
   );
-  return {
-    counts: times.map((row) => row.length),
-    first: Math.max(...times.map((row) => row[0])),
-    maxGap: Math.max(...gaps),
-    healthyMaxGap: Math.max(
-      ...times
-        .slice(1)
-        .flatMap((row) => row.slice(1).map((value, i) => value - row[i])),
-    ),
-    elapsed: now - start,
-    late: Math.max(0, ...gaps.map((n) => n - 36500)),
-    peak,
-    expired: failed.size,
-  };
-}
-
-test("100 captures: 8 tables, 6.5s vision, 30s review, 500ms ticks", async () => {
-  const result = await simulate(100);
-  console.log("fairness", JSON.stringify(result));
-  assert.deepEqual(result.counts, [13, 13, 13, 13, 12, 12, 12, 12]);
-  assert.equal(result.first, 21000);
-  assert.equal(result.late, 0);
-  assert.equal(result.expired, 0);
-  assert.equal(result.peak, 3);
-});
-test("Slow table times out without publishing stale results or starving peers", async () => {
-  const result = await simulate(100, true);
-  console.log("slow", JSON.stringify(result));
-  assert.ok(result.expired > 0 && result.counts.slice(1).every((x) => x >= 10));
-});
-test("Long run with 2000 captures retains at most eight live publications", async () => {
-  const result = await simulate(2000);
+  assert.equal(f.reads(), 2);
+  const pending = f.app.refresh("T01", revision, { action: "next", ticket });
   assert.equal(
-    result.counts.reduce((x, y) => x + y),
-    2000,
+    (await f.app.refresh("T01", revision, { action: "next", ticket })).status,
+    "limited",
   );
+  assert.equal((await pending).status, "ready");
+  f.advance(300000);
+  await assert.rejects(
+    f.app.refresh("T01", revision, { action: "next", ticket }),
+  );
+  assert.equal(f.reads(), 3);
+  assert.equal(f.wire.calls.length, 2);
+});
+
+test("Continuous run has a shared hard cap and suppresses duplicate paid calls", async (t) => {
+  const f = fixture(t);
+  const { revision } = await f.approve();
+  const { ticket } = await f.app.refresh("T01", revision, { action: "start" });
+  for (let n = 0; n < 24; n++) {
+    const result = await f.app.refresh("T01", revision, {
+      action: "next",
+      ticket,
+    });
+    assert.equal(result.status, n ? "unchanged" : "ready");
+    assert.equal(result.remaining, 23 - n);
+    assert.equal(result.continuing, n < 23);
+    f.advance(10100);
+  }
+  assert.equal(f.wire.calls.length, 2);
+  assert.equal(f.reads(), 26);
+  await assert.rejects(f.app.refresh("T02", revision), /次数/);
+  assert.equal(f.app.view().camera.tables.T01, undefined);
+});
+
+test("A stalled observation blocks parallel calls and is discarded after 45s", async (t) => {
+  const wait = Promise.withResolvers(),
+    entered = Promise.withResolvers();
+  const f = fixture(t, {
+    vision: async () => {
+      entered.resolve();
+      await wait.promise;
+      return tea;
+    },
+  });
+  const { revision } = await f.approve();
+  const first = f.app.refresh("T01", revision);
+  await entered.promise;
+  f.advance(46000);
+  assert.equal((await f.app.refresh("T02", revision)).status, "limited");
+  wait.resolve();
+  assert.equal((await first).status, "offline");
+  assert.equal(f.wire.calls.length, 1);
 });
 
 test("Capture timeout and busy failures are bounded and cannot reuse an earlier frame", async (t) => {
@@ -459,10 +380,10 @@ test("Outstanding decision cannot reappear after a new version of identical boxe
   const called = Promise.withResolvers(),
     release = Promise.withResolvers();
   const f = fixture(t, {
-    decide: async () => {
+    decision: async () => {
       called.resolve();
       await release.promise;
-      return decide();
+      return action("monitor");
     },
   });
   const before = await f.approve();
@@ -475,42 +396,18 @@ test("Outstanding decision cannot reappear after a new version of identical boxe
   assert.equal(f.app.view().camera.tables.T01, undefined);
 });
 
-test("Publication URLs cannot cross tables even with identical JPEG bytes", async () => {
-  let now = 1800000000000;
-  const rooms = initial(false, now);
-  for (const row of rooms.tables) row.rect = [];
-  const status = () => ({ revision: "rev", device: "cam", regions });
-  const station = liveStation({
-    camera: {
-      status,
-      requireRegion: status,
-      revoke() {},
-      capture: async (id, revision) => ({
-        id,
-        revision,
-        at: now,
-        seq: now,
-        device: "cam",
-        crop: regions[id],
-        jpeg: base,
-        digest: hash(base),
-      }),
-    },
-    snapshot: () => rooms,
-    key: "stub",
-    clock: () => now,
-    decide,
-    visionRun: vision,
-  });
-  const a = await station.refresh("T01", "rev");
-  now += 4000;
-  const b = await station.refresh("T02", "rev");
+test("Publication URLs cannot cross tables even with identical JPEG bytes", async (t) => {
+  const f = fixture(t);
+  const { revision } = await f.approve();
+  const a = await f.app.refresh("T01", revision);
+  f.advance(5000);
+  const b = await f.app.refresh("T02", revision);
   assert.equal(a.status, "ready");
   assert.equal(b.status, "ready");
+  assert.deepEqual(f.sent[0], f.sent[1]);
   assert.notEqual(a.token, b.token);
-  assert.equal(station.frame("T01", b.token), null);
-  assert.equal(station.frame("T02", a.token), null);
-  await station.close();
+  assert.equal(f.frame("T01", b.token), null);
+  assert.equal(f.frame("T02", a.token), null);
 });
 
 test("No extra live data on disk across success, failure and shutdown", async (t) => {
@@ -520,12 +417,11 @@ test("No extra live data on disk across success, failure and shutdown", async (t
   const dir = mkdtempSync(join(tmpdir(), "live-no-retention-"));
   try {
     let seq = 0;
+    t.mock.method(globalThis, "fetch", protocol().intercept);
     const live = createLiveService({
       host: "test",
-      key: "offline",
+      key: credential,
       saveDir: dir,
-      decide,
-      visionRun: vision,
       readCamera: async (options) => {
         assert.ok(!options.saveDir);
         return shot(base, ++seq);
@@ -533,7 +429,8 @@ test("No extra live data on disk across success, failure and shutdown", async (t
     });
     const app = floor(":memory:", "live", undefined, Date.now, { live });
     try {
-      const { calibrate } = app.station;
+      const calibrate = (event) =>
+        app.station.calibrate({ scope, purposes, ...event });
       const draft = await calibrate({ type: "baseline", localOnly: true });
       const review = await calibrate({
         type: "review",
@@ -544,7 +441,7 @@ test("No extra live data on disk across success, failure and shutdown", async (t
       const { revision } = await calibrate({
         type: "approve",
         token: review.token,
-        authorize: true,
+        ...consent,
       });
       assert.equal((await app.refresh("T01", revision)).status, "ready");
       await assert.rejects(app.refresh("T01", "old"), /版本/);

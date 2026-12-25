@@ -1,100 +1,113 @@
+import { randomUUID } from "node:crypto";
 import { hash } from "../../edge-runtime/device.mjs";
-import { consult, context, protect, unpack } from "../agent.mjs";
+import {
+  consult,
+  context,
+  decisionModel,
+  fingerprint,
+  labels,
+  protect,
+  unpack,
+} from "../agent.mjs";
 import { stamp, visitOf } from "../station.mjs";
 import { calibratedCamera } from "./live-calibration.mjs";
 import { advanceEvidence, liveFacts } from "./live-evidence.mjs";
-import { recognizeLive } from "./live-vision.mjs";
+import { recognizeLive, visionModel } from "./live-vision.mjs";
+import { seatReview } from "./live-review.mjs";
 
-// One camera, three bounded inference slots. A due table keeps its place across
-// business updates; repeated manual requests cannot jump the automatic queue.
+const budget = 24;
 export function createLiveService({
   host,
   user,
   key,
   clock = Date.now,
-  visionRun = recognizeLive,
-  decide = consult,
-  timeoutMs = Number(process.env.SHIFT_CAMERA_TIMEOUT || 20000),
   readCamera,
 }) {
   if (!host) throw Error("需要松果 CAM 地址");
-  const camera = calibratedCamera({ host, user, clock, timeoutMs, readCamera });
+  const camera = calibratedCamera({
+    host,
+    user,
+    clock,
+    readCamera,
+    timeoutMs: 12000,
+  });
   return {
-    connect: (snapshot) =>
-      liveStation({ camera, key, clock, snapshot, visionRun, decide }),
+    connect: (snapshot) => liveStation({ camera, key, clock, snapshot }),
   };
 }
 
-export function liveStation({
-  camera,
-  key,
-  clock,
-  snapshot,
-  visionRun,
-  decide,
-}) {
-  const jobs = new Map(),
-    flight = new Map(),
-    queue = new Set(),
-    watched = new Set();
-  let nextCapture = 0,
-    closed = false;
+// A run has one owner and no independent background capture. A foreground
+// request must consume each observation, even for continuous observation.
+export function liveStation({ camera, key, clock, snapshot }) {
+  const sessions = new Map(),
+    trace = [];
+  let next = 0,
+    closed = false,
+    flight = null,
+    watch = null,
+    remaining = 0;
   function current(id, view = snapshot()) {
-    const { tables, config } = view,
-      row = tables.find((r) => r.id === id);
+    const row = view.tables.find((t) => t.id === id);
     if (!row) throw Error("无此桌位");
     const { revision } = camera.status();
     return {
+      id,
       row,
-      config,
+      config: view.config,
+      visit: visitOf(row),
       revision,
-      version: JSON.stringify([id, stamp(row), config, revision]),
+      version: JSON.stringify([id, stamp(row), view.config, revision]),
     };
   }
-  function valid(id, job, view) {
-    return !closed && job && current(id, view).version === job.version;
+  function valid(s, view) {
+    return (
+      !closed &&
+      sessions.get(s.id) === s &&
+      current(s.id, view).version === s.version
+    );
   }
-  function inspect(id, view) {
-    const job = jobs.get(id);
-    if (!valid(id, job, view)) return null;
-    if (
-      job.status === "ready" &&
-      (clock() < job.at || clock() >= job.next || clock() - job.at >= 45000)
-    )
-      return { id, status: "refresh", next: job.next };
-    const { jpeg, streak, ...visible } = job;
-    return visible;
+  function discard(s) {
+    if (flight?.s === s) flight.controller.abort();
+    if (watch?.s === s) watch = null;
+    sessions.delete(s.id);
   }
   function invalidate(id) {
-    const view = snapshot();
-    for (const [k, job] of jobs) {
-      if ((!id || k === id) && !valid(k, job, view)) {
-        jobs.delete(k);
-        if (visitOf(current(k, view).row) !== job.visit) watched.delete(k);
-      }
-    }
+    for (const s of sessions.values())
+      if ((!id || id === s.id) && !valid(s)) discard(s);
   }
   function reset() {
-    jobs.clear();
-    queue.clear();
-    watched.clear();
+    for (const s of sessions.values()) discard(s);
+    watch = null;
+    remaining = 0;
   }
   async function calibrate(event) {
-    if (event.scope != null && event.type !== "revoke") throw Error("请核对视觉模式");
     if (closed) throw Error("服务正在停止");
     if (
       event.type === "revoke" ||
-      (event.type === "baseline" && !camera.busy && event.localOnly === true)
+      (event.type === "baseline" && event.localOnly === true)
     )
       reset();
-    return camera.calibrate(event);
+    const result = await camera.calibrate(event);
+    if (event.type === "approve") remaining = budget;
+    return result;
   }
-  // Read the exact immutable publication, never "latest by table".
+  function inspect(id, view) {
+    const s = sessions.get(id);
+    if (!s || !valid(s, view)) return null;
+    const now = clock();
+    const events = s.book.view(now);
+    const job = s.job;
+    if (!job) return null;
+    if (job.status === "ready" && (now < job.at || now >= job.at + 45000))
+      return { id, status: "refresh", ...events };
+    const { jpeg, ...publicJob } = job;
+    return { ...publicJob, ...events };
+  }
   function frame(id, token) {
-    const visible = inspect(id);
-    if (visible?.status !== "ready" || visible.token !== token) return null;
-    const jpeg = jobs.get(id).jpeg;
-    return hash(jpeg) === visible.digest ? jpeg : null;
+    const job = inspect(id);
+    if (job?.status !== "ready" || job.token !== token) return null;
+    const jpeg = sessions.get(id).job.jpeg;
+    return hash(jpeg) === job.digest ? jpeg : null;
   }
   function state(tables) {
     const list = {};
@@ -111,6 +124,7 @@ export function liveStation({
           visit,
           vision,
           temperature_c,
+          purpose,
         } = station;
         list[id] = {
           at,
@@ -123,196 +137,314 @@ export function liveStation({
           visit,
           vision,
           temperature_c,
+          purpose,
         };
       }
     return {
+      source: "modelbest",
       camera: "maixcam2",
       hasKey: !!key,
+      models: [visionModel, decisionModel],
+      next,
+      tableNext: Object.fromEntries(
+        [...sessions].map(([id, s]) => [id, s.next]),
+      ),
+      remaining,
+      limit: budget,
+      watching: watch?.s.id,
+      recent: structuredClone(trace),
       calibration: camera.status(),
       tables: list,
     };
   }
-  async function run(id, request) {
-    const { row, version, revision, config } = request;
-    const base = { id, visit: visitOf(row), version, revision };
-    const previous = jobs.get(id);
-    jobs.set(id, { ...base, status: "running" });
-    const fresh = () => valid(id, base) && jobs.get(id)?.version === version;
+  function timer() {
+    if (closed) return;
+    if (!camera.status().revision) return reset();
+    invalidate();
+    const now = clock();
+    if (watch && (now >= watch.until || now < watch.start)) stop();
+    for (const s of sessions.values()) {
+      s.book.expire(now);
+      if (
+        s.job?.status === "ready" &&
+        (now < s.job.at || now >= s.job.at + 45000)
+      )
+        s.job = { id: s.id, status: "refresh" };
+    }
+  }
+  function stop() {
+    if (watch && flight?.s === watch.s) flight.controller.abort();
+    watch = null;
+  }
+  async function run(s, info, signal) {
+    const { id, visit, version, revision, row, config } = info;
+    const before = s.job;
+    const base = {
+      id,
+      visit,
+      revision,
+      source: "maixcam2",
+      startedAt: clock(),
+    };
+    s.job = { ...base, status: "running" };
+    const fresh = () => {
+      if (watch && (clock() < watch.start || clock() >= watch.until)) stop();
+      return !signal.aborted && valid(s);
+    };
+    let stage = "采集",
+      details = {},
+      failure = "失败";
+    const attempt = { id, revision, at: base.startedAt };
+    trace.push(attempt);
+    if (trace.length > budget) trace.shift();
     try {
       const sample = await camera.capture(id, revision);
       if (!fresh()) return { status: "stale" };
       const layout = camera.requireRegion(id, revision);
-      const { jpeg, at, seq, digest, device, crop } = sample;
+      const { at, seq, digest, device, crop, jpeg, purpose } = sample;
       const age = () => clock() - at;
       if (
         sample.id !== id ||
         sample.revision !== revision ||
         layout.device !== device ||
+        !["table", "seat", "both"].includes(purpose) ||
+        purpose !== layout.purposes[id] ||
         JSON.stringify(layout.regions[id]) !== JSON.stringify(crop) ||
         !Number.isSafeInteger(at) ||
         !Number.isSafeInteger(seq) ||
+        at < base.startedAt ||
         age() < 0 ||
         age() > 15000 ||
-        (previous && (at <= previous.at || seq <= previous.seq)) ||
+        at <= s.at ||
+        seq <= s.seq ||
         hash(jpeg) !== digest
       )
         throw Error("画面过期或授权不符");
-      if (
-        previous?.status === "ready" &&
-        previous.digest === digest &&
-        previous.version === version &&
-        clock() < previous.next &&
-        clock() - previous.at < 45000
-      ) {
-        jobs.set(id, previous);
+      s.at = at;
+      s.seq = seq;
+      if (s.seen.has(digest)) {
+        attempt.status = "duplicate";
+        s.job = before?.digest === digest ? before : { id, status: "refresh" };
+        if (before?.digest !== digest) {
+          s.streak = null;
+          s.book.interrupt();
+        }
         return { status: "unchanged" };
       }
-      const response = await visionRun(jpeg, key);
+      s.seen.add(digest);
+      const token = hash(
+        JSON.stringify([version, device, purpose, crop, seq, at, digest]),
+      );
+      details = { at, seq, token, digest, device, crop, purpose };
+      const business = context(row, at, config);
+      stage = "视觉";
+      Object.assign(attempt, {
+        token,
+        seq,
+        purpose,
+        vision: visionModel,
+        visionAt: clock(),
+      });
+      const response = await recognizeLive(jpeg, key, { purpose, signal });
       if (!fresh()) return { status: "stale" };
       if (
         response.error ||
         response.sentSha !== digest ||
         hash(jpeg) !== digest ||
         !response.facts
-      )
-        throw Error("视觉请求失败或发送摘要不一致");
-      if (age() < 0 || age() >= 45000) throw Error("画面已过期");
-      const facts = liveFacts(response.facts);
-      const streak = advanceEvidence(
-        previous?.version === version ? previous.streak : null, sample, facts,
-      );
+      ) {
+        failure = response.error || "摘要不符";
+        throw Error();
+      }
+      if (age() < 0 || age() >= 45000) {
+        failure = "已过期";
+        throw Error();
+      }
+      const facts = liveFacts(response.facts, purpose);
+      const streak = advanceEvidence(s.streak, sample, facts);
+      const event = s.book.prepare(sample, facts, clock());
       const input = {
         facts: { ...facts, stable: streak?.stable === true },
-        ...context(row, at, config),
+        ...business,
+        history: event.history,
+        review: event.review,
       };
-      const answer = await decide(input, key);
+      stage = "决策";
+      Object.assign(attempt, { decision: decisionModel, decisionAt: clock() });
+      const answer = await consult(input, key, { signal });
       if (!fresh()) return { status: "stale" };
-      if (age() < 0 || age() >= 45000) throw Error("建议已过期");
-      const decision = unpack(answer.raw),
-        final = protect(input, decision);
-      const token = hash(
-        JSON.stringify([version, device, seq, at, crop, digest]),
-      );
-      const job = {
-        ...base,
-        at,
-        seq,
-        digest,
-        device,
-        crop,
-        token,
-        jpeg,
+      const now = clock();
+      if (now < at || now - at >= 45000 || !event.valid(now)) {
+        failure = "已过期";
+        throw Error();
+      }
+      const decision = unpack(answer.raw);
+      if (
+        answer.model !== decisionModel ||
+        answer.binding !== fingerprint(input) ||
+        !decision ||
+        typeof decision.action !== "string" ||
+        !Object.hasOwn(labels, decision.action) ||
+        typeof decision.reason !== "string" ||
+        !decision.reason.trim() ||
+        decision.reason.length > 100 ||
+        !Number.isInteger(decision.after) ||
+        decision.after < 5 ||
+        decision.after > 300 ||
+        Object.keys(decision).some(
+          (k) => !["reason", "action", "after"].includes(k),
+        )
+      ) {
+        failure = "响应无效";
+        throw Error();
+      }
+      const final = protect(input, decision);
+      s.streak = streak;
+      event.commit(final, now, token);
+      Object.assign(attempt, {
         status: "ready",
-        streak,
+        action: decision.action,
+        accepted: final.action,
+      });
+      s.job = {
+        ...base,
+        ...details,
+        status: "ready",
+        completedAt: now,
+        jpeg,
         temperature_c: sample.temperature_c,
         vision: {
-          model: response.responseModel || response.model,
+          model: response.responseModel,
           ms: response.ms,
+          requested: response.requested,
           facts: response.facts,
           sentSha: digest,
+          requestSha: response.bodySha,
         },
         result: {
           input,
           decision,
           final,
           model: answer.model,
+          requested: answer.requested,
           ms: answer.ms,
           requestSha: answer.requestSha,
         },
-        next: clock() + final.after * 1000,
+        next: now + final.after * 1000,
       };
-      jobs.set(id, job);
       return { status: "ready", token };
     } catch (error) {
       if (!camera.status().revision) reset();
-      if (!fresh()) return { status: "stale" };
-      const attempt = (previous?.attempt || 0) + 1;
-      const message = /^(画面|建议|相机|视觉|实帧|机位|固定参照)/.test(
-        error?.message,
+      if (!fresh()) {
+        if (!camera.status().revision) attempt.failure = "授权失效";
+        return { status: "stale" };
+      }
+      s.streak = null;
+      s.book.interrupt();
+      if (error?.name === "TimeoutError" || error?.message === "板端采集超时")
+        failure = "超时";
+      else if (stage === "采集" && error?.message === "设备忙，未采集")
+        failure = "设备忙";
+      else if (
+        stage === "决策" &&
+        /^HTTP [0-9]{3}$|^决策模型不匹配$/.test(error?.message)
       )
-        ? error.message
-        : "采集或研判失败，请检查设备与网络";
-      jobs.set(id, {
+        failure = error.message;
+      Object.assign(attempt, { status: "offline", failure });
+      const message = stage + " · " + failure + "，未采用新建议";
+      const failures = (before?.attempt || 0) + 1;
+      const until = clock() + Math.min(300000, 5000 * 2 ** (failures - 1));
+      s.job = {
         ...base,
+        ...details,
         status: "offline",
+        stage,
         message,
-        attempt,
-        next: clock() + Math.min(300000, 5000 * 2 ** (attempt - 1)),
-      });
+        completedAt: clock(),
+        attempt: failures,
+        next: until,
+      };
       return { status: "offline", message };
+    } finally {
+      attempt.completedAt = clock();
+      attempt.stage = stage;
+      attempt.status ??= "stale";
+      if (signal.aborted && valid(s) && s.job?.status === "running") {
+        s.job = { id, status: "offline", message: "已停止观察" };
+        s.streak = null;
+        s.book.interrupt();
+      }
     }
   }
-  function enqueue() {
-    const now = clock(),
-      { regions } = camera.status();
-    for (const row of snapshot().tables) {
-      const { id } = row,
-        job = jobs.get(id);
-      if (
-        !regions[id] ||
-        (!row.arrived && !watched.has(id)) ||
-        flight.has(id) ||
-        job?.next > now
-      )
-        queue.delete(id);
-      else queue.add(id);
-    }
-  }
-  function available() {
-    return !closed && !camera.busy && flight.size < 3 && clock() >= nextCapture;
-  }
-  function start(id) {
-    const request = current(id);
-    camera.requireRegion(id, request.revision);
-    queue.delete(id);
-    nextCapture = clock() + 3000;
-    const promise = run(id, request).finally(() => flight.delete(id));
-    flight.set(id, promise);
-    return promise;
-  }
-  function timer() {
-    if (closed || !key) return;
-    if (!camera.status().revision) return reset();
-    invalidate();
-    enqueue();
-    if (available() && queue.size) {
-      const id = queue.values().next().value;
-      start(id).catch(() => {
-        jobs.delete(id);
-        console.error(id + " 巡检失败");
-      });
-    }
-  }
-  async function refresh(id, revision) {
+  async function refresh(id, revision, { action = "once", ticket } = {}) {
     if (!key) throw Error("云端未配置，未取帧");
-    camera.requireRegion(id, revision);
-
-    invalidate(id);
-    const prior = jobs.get(id);
-    if (prior?.status === "offline" && prior.next > clock())
-      return { status: "offline", message: prior.message };
-    enqueue();
-    if (
-      !available() ||
-      flight.has(id) ||
-      (queue.size && queue.values().next().value !== id)
-    )
+    if (closed) throw Error("服务正在停止");
+    const grant = camera.requireRegion(id, revision);
+    timer();
+    const info = current(id);
+    let s = sessions.get(id);
+    if (action === "stop" || action === "next") {
+      if (!watch || watch.s !== s || ticket !== watch.ticket)
+        throw Error("连续观察已结束");
+      if (action === "stop") {
+        stop();
+        return { status: "stopped" };
+      }
+    } else if (!["once", "start"].includes(action) || watch)
+      throw Error("请先停止连续观察");
+    if (!remaining) throw Error("本次授权次数已用完，请重新标定");
+    const now = clock();
+    if (flight || camera.busy || now < next || now < (s?.next ?? 0))
       return { status: "limited" };
-    watched.add(id);
-    return start(id);
+    if (s?.job?.status === "offline" && s.job.next > now)
+      return { status: "offline", message: s.job.message };
+    if (!s) {
+      s = {
+        id,
+        version: info.version,
+        seen: new Set(),
+        at: 0,
+        seq: 0,
+        book: seatReview({ ...info, until: grant.until }),
+      };
+      sessions.set(id, s);
+    }
+    if (action === "start") {
+      watch = {
+        s,
+        start: now,
+        until: Math.min(now + 300000, grant.until),
+        ticket: randomUUID(),
+      };
+      return { status: "started", ticket: watch.ticket };
+    }
+    next = now + 3000;
+    s.next = now + (watch ? 10000 : 5000);
+    remaining--;
+    const controller = new AbortController();
+    const task = (flight = { s, controller });
+    task.promise = run(s, info, controller.signal);
+    try {
+      const result = await task.promise;
+      if (!remaining || !["unchanged", "ready"].includes(result.status))
+        watch = null;
+      return { ...result, remaining, continuing: !!watch };
+    } finally {
+      flight = null;
+    }
   }
   async function close() {
     closed = true;
-    camera.revoke();
     reset();
-    await Promise.allSettled(flight.values());
+    camera.revoke();
+    if (flight) await Promise.allSettled([flight.promise]);
   }
   return {
     inspect,
-    refresh,
-    calibrate,
-    frame,
     state,
+    frame,
+    calibrate,
+    refresh,
     timer,
     invalidate,
     close,

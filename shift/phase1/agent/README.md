@@ -42,10 +42,4 @@ const { advice, reviews, changes, receipts, counters } = agent.inspect();
 
 ## 松果 CAM 对接边界
 
-依据 TheNight-Watch/pineacam-docs 的 5b67be6f38e606c253e3eb0c7772053de76e658e 版 AGENTS、README 与 docs/01–04。以下是手册约定与席间对接要求；MaixCAM2 实板原生取帧与授权入口已按仓库 `shift/device` 实施并实机联调（2026-12-21），默认离线模拟不变。主服务已提供 `SHIFT_MODE=live`：`shift/device/live-service.mjs` 用真实板端取帧、选区裁剪和 authorize 驱动 `shift/station.mjs`，`decide` 仍走 M2 既有 consult/实时云端决策，端侧 protect 后才在界面「本桌 Agent」显示建议；默认 `replay` 与离线模拟完全保留。实机验收用 `cd shift && node device/live-verify.mjs --table T03`，单测 `node --test device/live-service.test.mjs device/maixcam2.test.mjs`。
-
-- 摄像头同一时刻仅一个程序持有。实板采集适配器在异常路径也完成 close() 并释放自己 PID 的 busy 标记，确认释放后才能交付选区并请求模型；已有 busy 标记时拒绝并不删除。相机或模型会话期间按手册维护 `/maixapp/modelbest/run/busy`，不抢占 O5 或预装应用。离线帧默认为已释放的合成值，busy 或 closed=false 模拟占用，缺帧传空数组。实机帧经 authorize 按桌号白名单、帧哈希、相机已释放和 busy 已清除逐帧授权，不依赖历史样本哈希。不可见时不推断离席、清台，恢复重新首采并复核授权和占桌段。业务时钟独立，静止到期仅留待核。
-- O5 视频会话每秒一个 Unit，每个 Unit 恰好一帧，不作常态巡查。六项 Skill 均由席间内部执行。演练无需 O5、设备绑定、账号、密钥、网络或板端模型。未改动原云接口，后续可用模型须另核授权与实际清单。
-- 仅预留经私有店长鉴权的本地 HTTP JSON POST 或 Streamable HTTP MCP 脱敏查询。将来仅显式允许 query_advice，MCP 的 tools 禁止省略，后台委派和工具的 background 均关闭。只返回临时桌位引用、建议枚举和剩余有效秒数。禁止暴露 inspect 全量结果、ack、写入、图像和原始证据。当前不注册工具或启动服务。
-
-在仓库根目录运行 node --test shift/phase1/agent/*.test.mjs。测试只验证合成输入下的判断和调用边界。实板取帧、close、busy 占用/释放/冲突拒绝、无密钥 fail-closed、配置个人 Key 后的真实云端视觉+决策闭环，以及主服务 `live` 模式下的真实界面/API 验收（`live-verify.mjs`，T03 取帧至「人工核对」建议，自动轮询与限频均通过）已实测；O5/预装应用互斥、异常释放、持续温升与功耗、网络恢复、MAP 授权、真实餐位场景仍待另验。
+一期离线午市保留独立测试进程、替身与虚拟时间。正式门店值班台由 `shift/server.mjs` 提供，复用复查账本的发布、撤回、取消及到期操作。实机图像只允许经授权预处理后由服务端请求指定的两个 ModelBest 模型，禁止用一期替身、POS 计时或本地语义识别补位。详见[正式实机架构与验收边界](../../LIVE.md)。

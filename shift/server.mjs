@@ -2,7 +2,6 @@ import { liveApi, livePath } from "./device/live-api.mjs";
 import { reviewRoute } from "./review-route.mjs";
 import { createServer } from "node:http";
 import { floor } from "./floor.mjs";
-import { createSeatService } from "./device/local-seat.mjs";
 import { createLiveService } from "./device/live-service.mjs";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -11,39 +10,36 @@ import { execFileSync } from "node:child_process";
 const root = fileURLToPath(new URL(".", import.meta.url));
 export function startServer({ readCamera } = {}) {
   if (import.meta.main) process.chdir(root);
-  const port = Number(process.env.PORT || 5167),
-    host = "127.0.0.1:" + port;
-  if (process.env.STORE_DB !== ":memory:")
-    mkdirSync("data", { recursive: true, mode: 0o700 });
+  const port = Number(process.env.PORT || 5167);
+  let host;
   process.umask(0o077);
   const mode = process.env.SHIFT_MODE || "replay";
   if (!["replay", "cloud", "live"].includes(mode)) {
     throw Error("SHIFT_MODE 只能为 replay、cloud 或 live");
   }
   const vision = process.env.SHIFT_VISION;
-  if (
-    vision !== undefined &&
-    (mode !== "live" || !["local-seat", "cloud"].includes(vision))
-  )
-    throw Error("SHIFT_VISION 仅支持 live 的 local-seat 或 cloud");
-  const local = vision === "local-seat";
-  const key = local ? "" : process.env.MODELBEST_API_KEY || "";
+  if (vision === "local-seat")
+    throw Error(
+      "local-seat 已停用。请移除旧配置，明确选择 SHIFT_MODE=live SHIFT_VISION=cloud 后重新标定、授权并手动启动。",
+    );
+  if (vision !== undefined && (mode !== "live" || vision !== "cloud"))
+    throw Error("实机仅支持 SHIFT_MODE=live SHIFT_VISION=cloud");
+  if (process.env.STORE_DB !== ":memory:")
+    mkdirSync("data", { recursive: true, mode: 0o700 });
+  const key = process.env.MODELBEST_API_KEY?.trim() || "";
   const options = {
     host: process.env.SHIFT_CAMERA_HOST || "10.228.11.1",
     user: process.env.SHIFT_CAMERA_USER || "root",
     readCamera,
   };
-  const live =
-    mode !== "live"
-      ? null
-      : local
-        ? createSeatService(options)
-        : createLiveService({ ...options, key });
+  const live = mode !== "live" ? null : createLiveService({ ...options, key });
 
-  execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+  execFileSync("ffmpeg", ["-version"], {
+    stdio: "ignore",
+    env: { PATH: process.env.PATH },
+  });
   const service = floor(
-    process.env.STORE_DB ||
-      (local ? ":memory:" : "data/verified-" + mode + ".sqlite"),
+    process.env.STORE_DB || "data/verified-" + mode + ".sqlite",
     mode,
     mode === "replay" && process.env.SHIFT_TEST === "rework"
       ? ["dirty", "dirty", "dirty", "clean"]
@@ -54,18 +50,27 @@ export function startServer({ readCamera } = {}) {
     { live },
   );
   const timer = setInterval(
-    () => service.tick().catch((error) => console.error(error.message)),
+    () =>
+      service
+        .tick()
+        .catch((error) =>
+          console.error(live ? "实机后台检查失败" : error.message),
+        ),
     500,
   );
   const server = createServer((req, res) =>
     handle({ host, mode, service, live, key }, req, res),
-  ).listen(port, "127.0.0.1", () => console.log("http://" + host, mode));
+  ).listen(port, "127.0.0.1", () => {
+    host = "127.0.0.1:" + server.address().port;
+    console.log("http://" + host, mode);
+  });
 
   let stopping;
   function shutdown() {
     if (!stopping)
       stopping = new Promise((resolve, reject) => {
         clearInterval(timer);
+        if (live) service.station.calibrate({ type: "revoke" }).catch(() => {});
         setTimeout(() => server.closeAllConnections(), 1000).unref();
         server.close(() => service.close().then(resolve, reject));
       });
@@ -102,6 +107,7 @@ async function handle({ host, mode, service, live, key }, req, res) {
       "Content-Security-Policy",
       "default-src 'self';connect-src 'self' blob:;img-src 'self' data: blob:;style-src 'self' 'unsafe-inline';frame-ancestors 'none'",
     );
+    if (live && url.pathname === "/facts") return send({}, 403);
     if (live && livePath(url.pathname)) {
       return await liveApi(
         service,
@@ -165,7 +171,11 @@ async function handle({ host, mode, service, live, key }, req, res) {
         return res.end(data);
       }
       if (url.pathname === "/health")
-        return send({ product: "shift-vision", mode });
+        return send({
+          product: "shift-vision",
+          mode,
+          protocol: live ? "controlled-v1" : undefined,
+        });
       if (url.pathname === "/api")
         return send({
           ...service.view(),
@@ -250,7 +260,11 @@ async function handle({ host, mode, service, live, key }, req, res) {
         error:
           error.message === "conflict"
             ? "任务已变化，请刷新后重试"
-            : error.message,
+            : live &&
+                url.pathname.startsWith("/live/") &&
+                error instanceof SyntaxError
+              ? "请求格式错误"
+              : error.message,
       },
       409,
     );

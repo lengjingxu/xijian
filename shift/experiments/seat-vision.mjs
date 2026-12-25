@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { hash } from "../../edge-runtime/device.mjs";
-import { gray } from "./live-calibration.mjs";
+import { gray } from "../device/live-calibration.mjs";
 
 const binary = fileURLToPath(new URL("../.build/seat-vision", import.meta.url));
 function pipe(command, args, bytes, limit) {

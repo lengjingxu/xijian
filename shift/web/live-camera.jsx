@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { scopes } from "./cloud-observation";
 import { Button } from "./button";
 
 const landmark = "固定参照";
 export function LiveCamera({ state, notify, sync, request }) {
-  const local = state.camera.source === "local-seat";
+  const [purposes, choose] = useState({});
   const active = state.camera.calibration;
   const [frame, setFrame] = useState(null),
     [boxes, mark] = useState({}),
@@ -37,7 +38,10 @@ export function LiveCamera({ state, notify, sync, request }) {
         body: JSON.stringify({
           type,
           token: frame?.token,
-          scope: local ? "local-seat" : undefined,
+          scope: "controlled-v1",
+          purposes,
+          controlled: consent,
+          sendCrops: consent,
           localOnly: type === "baseline",
           authorize: type === "approve" && consent,
           anchor,
@@ -49,10 +53,13 @@ export function LiveCamera({ state, notify, sync, request }) {
       if (type === "baseline") {
         mark({});
         select(landmark);
+        choose({});
       }
       setFrame(data.jpeg ? { ...data, stage: type } : null);
       if (type === "approve" || type === "revoke")
-        notify(type === "approve" ? "本次运行已授权" : "已停止巡检并撤销授权");
+        notify(
+          type === "approve" ? "已授权，等待手动开始" : "已停止巡检并撤销授权",
+        );
       sync(await request());
     } catch (e) {
       warn(e.message);
@@ -169,11 +176,10 @@ export function LiveCamera({ state, notify, sync, request }) {
         {frame && !review && (
           <>
             <p>
-              先框选不会移动的高对比标记。
-              {local
-                ? "每桌仅框一处座位，右侧完整拍入椅背和坐垫，左侧保留固定桌沿。先保持空座采集参照。"
-                : "再依次框选单桌。"}
-              不要包含邻桌或人脸。每框至少 32×32，框间至少留 8
+              仅限受控的 V2
+              模拟餐厅。先框选高对比固定参照，再逐桌选择用途。基准与复核两帧覆盖本轮允许的两种画面。
+              不要包含邻桌、真实人脸、屏幕边缘或叠图。每框至少 32×32，框间至少留
+              8
               像素。桌面太小、被遮挡或相邻过近时，请调整机位或分区拍摄，再重新取基准帧。不要扩大选框来包含邻桌。
             </p>
             <div className="choose">
@@ -189,6 +195,26 @@ export function LiveCamera({ state, notify, sync, request }) {
                 </button>
               ))}
             </div>
+            {selected !== landmark && (
+              <label>
+                {selected} 授权范围
+                <select
+                  aria-label="授权范围"
+                  disabled={busy}
+                  value={purposes[selected] || ""}
+                  onChange={(e) =>
+                    choose({ ...purposes, [selected]: e.target.value })
+                  }
+                >
+                  <option value="">请选择</option>
+                  {Object.entries(scopes).map(([key, text]) => (
+                    <option key={key} value={key}>
+                      {text}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <Button
               variant="outline"
               disabled={busy || !boxes[selected]}
@@ -196,6 +222,9 @@ export function LiveCamera({ state, notify, sync, request }) {
                 const copy = { ...boxes };
                 delete copy[selected];
                 mark(copy);
+                const rest = { ...purposes };
+                delete rest[selected];
+                choose(rest);
               }}
             >
               移除当前框
@@ -204,7 +233,8 @@ export function LiveCamera({ state, notify, sync, request }) {
         )}
         {Object.entries(frame ? boxes : active.regions).map(([id, box]) => (
           <p key={id}>
-            {id}　{box.join(" · ")}
+            {id} {scopes[(frame ? purposes : active.purposes)?.[id]]}　
+            {box.join(" · ")}
           </p>
         ))}
         {frame && !review && (
@@ -221,9 +251,9 @@ export function LiveCamera({ state, notify, sync, request }) {
                 checked={consent}
                 onChange={(e) => agree(e.target.checked)}
               />{" "}
-              {local
-                ? "确认无邻桌、人脸或隐私信息，仅授权本次运行在本机观察选中座位与桌沿，不留图。回到值班台手动开启。"
-                : "确认框内无邻桌或隐私信息，授权本次运行发送所选桌区裁图及脱敏业务摘要。已落座或手动启动的桌将定期请求云端，可能计费。"}
+              已核对两帧均为受控模拟餐厅，无邻桌、叠图和隐私信息。明确授权手动开始后将选区裁图交给
+              ModelBest 视觉模型，将脱敏事实与订单摘要交给决策模型。10
+              分钟内各桌合计最多 24 帧，可能计费。
             </label>
             <div className="actions">
               <Button
@@ -235,7 +265,7 @@ export function LiveCamera({ state, notify, sync, request }) {
             </div>
           </>
         )}
-        {!local && !state.camera.hasKey && <p>云端未配置，仅可在本机标定。</p>}
+        {!state.camera.hasKey && <p>云端未配置，仅可在本机标定。</p>}
         {error && <p role="alert">{error}</p>}
       </aside>
     </div>

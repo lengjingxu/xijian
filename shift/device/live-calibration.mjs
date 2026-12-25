@@ -1,3 +1,4 @@
+import { checkScene } from "./controlled-scene.mjs";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { hash } from "../../edge-runtime/device.mjs";
@@ -66,7 +67,12 @@ export function gray(jpeg, w, h) {
         "pgm",
         "pipe:1",
       ],
-      { encoding: "buffer", timeout: 5000, maxBuffer: width * height + 128 },
+      {
+        env: { PATH: process.env.PATH },
+        encoding: "buffer",
+        timeout: 5000,
+        maxBuffer: width * height + 128,
+      },
       (error, data) => {
         const header = Buffer.from("P5\n" + w + " " + h + "\n255\n");
         if (
@@ -78,7 +84,7 @@ export function gray(jpeg, w, h) {
         resolve(data.subarray(header.length));
       },
     );
-    proc.stdin.on("error", reject);
+    proc.stdin.on("error", () => reject(Error("画面解码失败")));
     proc.stdin.end(jpeg);
   });
 }
@@ -124,6 +130,8 @@ export function calibratedCamera({
     reason = message;
   }
   function status() {
+    if (active && (clock() < active.approvedAt || clock() >= active.until))
+      revoke("本次授权已过期，请重新标定");
     return active
       ? {
           revision: active.revision,
@@ -132,6 +140,8 @@ export function calibratedCamera({
           height,
           regions: structuredClone(active.regions),
           anchor: active.anchor.slice(),
+          purposes: { ...active.purposes },
+          until: active.until,
           baseline: active.baseline,
           review: active.review,
         }
@@ -142,15 +152,24 @@ export function calibratedCamera({
     busy = true;
     const at = clock();
     try {
-      const frame = await readCamera({
-        host,
-        user,
-        width,
-        height,
-        quality: 80,
-        timeoutMs,
-        busyRetries: 2,
-      });
+      const frame = await Promise.resolve()
+        .then(() =>
+          readCamera({
+            host,
+            user,
+            width,
+            height,
+            quality: 80,
+            timeoutMs,
+            busyRetries: 0,
+            exclusive: true,
+          }),
+        )
+        .catch((err) => {
+          if (/^busy(:|$)/.test(err?.message)) throw Error("设备忙，未采集");
+          if (err?.message === "板端采集超时") throw Error("板端采集超时");
+          throw Error("本机取帧失败，未发送");
+        });
       const meta = frame.telemetry;
       if (
         !frame.device ||
@@ -211,6 +230,8 @@ export function calibratedCamera({
       revoke();
       return status();
     }
+    if (event.scope !== "controlled-v1")
+      throw Error("请在新版机位页核对模拟餐厅授权范围");
     if (event.type === "baseline") {
       if (busy || event.localOnly !== true)
         throw Error("请确认仅本机取帧，或等待相机释放");
@@ -227,6 +248,7 @@ export function calibratedCamera({
         until: frame.at + ttl,
         device: frame.device,
         pixels: frame.pixels,
+        jpeg: frame.jpeg,
         baseline: frame.digest,
       };
       expiry = setTimeout(
@@ -237,9 +259,19 @@ export function calibratedCamera({
     }
     if (event.type === "review") {
       const start = checkDraft(event.token, "baseline");
-      const { regions, anchor } = structuredClone(event);
+      const { regions, anchor, purposes } = structuredClone(event);
       validateLayout(regions, anchor);
+      if (
+        !purposes ||
+        Object.keys(purposes).length !== Object.keys(regions).length ||
+        Object.keys(regions).some(
+          (id) => !["seat", "table", "both"].includes(purposes[id]),
+        )
+      )
+        throw Error("逐桌选择座位、桌心或明确同框授权");
       const layout = {
+        purposes,
+        approved: {},
         device: start.device,
         baseline: start.baseline,
         regions,
@@ -249,6 +281,19 @@ export function calibratedCamera({
       const frame = await read(layout);
       checkDraft(event.token, "baseline");
       match(frame.pixels, layout);
+      for (const [id, box] of Object.entries(regions)) {
+        const pair = [];
+        for (const source of [start.jpeg, frame.jpeg]) {
+          const bytes = await cropJpeg(source, box, { native: true }).catch(
+            () => {
+              throw Error("本机裁剪失败，未发送");
+            },
+          );
+          pair.push(await checkScene(bytes, purposes[id], box));
+          checkDraft(event.token, "baseline");
+        }
+        layout.approved[id] = pair;
+      }
       draft = {
         stage: "review",
         token: randomUUID(),
@@ -258,6 +303,7 @@ export function calibratedCamera({
       };
       return {
         ...image(frame),
+        purposes,
         regions,
         anchor,
         token: draft.token,
@@ -267,8 +313,15 @@ export function calibratedCamera({
     if (event.type !== "approve" || event.authorize !== true)
       throw Error("需明确授权当前桌区");
     const { layout } = checkDraft(event.token, "review");
+    if (event.controlled !== true || event.sendCrops !== true)
+      throw Error("请核对两帧受控画面并明确授权发送选区");
     clearDraft();
-    active = { ...layout, revision: randomUUID() };
+    active = {
+      ...layout,
+      revision: randomUUID(),
+      approvedAt: clock(),
+      until: clock() + 600000,
+    };
     return status();
   }
   function image(frame) {
@@ -281,6 +334,7 @@ export function calibratedCamera({
     };
   }
   function requireRegion(id, revision) {
+    status();
     if (!active) throw Error(reason);
     if (!tableIds.includes(id) || !active.regions[id])
       throw Error("本桌尚未标定授权");
@@ -312,8 +366,16 @@ export function calibratedCamera({
           frame.pixels[j * width + i] - decoded[(j - y) * (r - x) + i - x],
         );
     if (error > 8 * decoded.length) throw Error("实帧裁图与授权像素不符");
+    try {
+      await checkScene(jpeg, layout.purposes[id], crop, layout.approved[id]);
+    } catch {
+      if (layout === active)
+        revoke("受控模拟场景丢失或内容未通过复核，已撤销授权");
+      throw Error("受控区域校验未通过，未发送");
+    }
     requireRegion(id, revision);
     return {
+      purpose: layout.purposes[id],
       id,
       revision,
       device: layout.device,

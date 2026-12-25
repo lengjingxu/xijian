@@ -10,7 +10,57 @@ const surfaces = new Set(["dishes", "tea", "remnants", "clean", "unknown"]);
 const text = (s) =>
   typeof s === "string" && s.trim().length > 0 && s.length <= 100;
 
-export function validEvidence(raw) {
+// On the live wire only the authorized dimensions can be reported. Silence
+// about the other dimension means null, never a guessed negative.
+export function validEvidence(raw, purpose) {
+  if (purpose) {
+    if (!["seat", "table", "both"].includes(purpose) || !raw) return false;
+    if (
+      Object.keys(raw).some(
+        (k) =>
+          ![
+            "clear",
+            "occupied",
+            "dirty",
+            "posture",
+            "surface",
+            "plated",
+            "setting",
+            "relation",
+            "evidence",
+            "seatEvidence",
+            "surfaceEvidence",
+          ].includes(k),
+      )
+    )
+      return false;
+    if (purpose === "table") {
+      if (
+        raw.occupied !== null ||
+        raw.posture !== "unknown" ||
+        raw.seatEvidence !== null ||
+        raw.relation !== null
+      )
+        return false;
+    } else {
+      const relation =
+        raw.posture === "seated"
+          ? "supported"
+          : raw.posture === "unseen"
+            ? "vacant"
+            : "uncertain";
+      if (raw.relation !== relation) return false;
+    }
+    if (
+      purpose === "seat" &&
+      (raw.dirty !== null ||
+        raw.plated !== null ||
+        raw.surface !== "unknown" ||
+        raw.surfaceEvidence !== null)
+    )
+      return false;
+    if (raw.surface !== "tea" && raw.setting != null) return false;
+  }
   return (
     posture.has(raw?.posture) &&
     posture.get(raw.posture) === raw.occupied &&
@@ -20,8 +70,8 @@ export function validEvidence(raw) {
     (!["tea", "clean"].includes(raw.surface) || raw.plated === false) &&
     // A repeated negative answer cannot establish a waiting table.
     (raw.surface !== "tea" || ["tea", "unused"].includes(raw.setting)) &&
-    text(raw.seatEvidence) &&
-    text(raw.surfaceEvidence) &&
+    (purpose === "table" || text(raw.seatEvidence)) &&
+    (purpose === "seat" || text(raw.surfaceEvidence)) &&
     text(raw.evidence) &&
     [true, false, null].includes(raw.clear) &&
     [true, false, null].includes(raw.dirty) &&
@@ -30,10 +80,11 @@ export function validEvidence(raw) {
   );
 }
 
-export function liveFacts(raw) {
-  const valid = validEvidence(raw);
+export function liveFacts(raw, purpose) {
+  const valid = validEvidence(raw, purpose);
   return {
     live: true,
+    ...(purpose ? { purpose, relation: valid ? raw.relation : null } : {}),
     visible: valid && raw.clear === true,
     seated: valid ? raw.occupied : null,
     remains: valid ? raw.dirty : null,
@@ -64,20 +115,23 @@ export function advanceEvidence(previous, sample, facts) {
   ]);
   const continuous =
     previous?.key === key &&
+    Array.isArray(previous.times) &&
     seq > previous.seq &&
     at > previous.at &&
-    at - previous.at <= 45000 &&
+    at - previous.at < 45000 &&
     !previous.digests.includes(digest);
   const digests = continuous
     ? [...previous.digests.slice(-2), digest]
     : [digest];
-  const start = continuous ? previous.start : at;
+  const times = continuous ? [...previous.times.slice(-2), at] : [at];
+  const start = times[0];
   return {
     key,
     start,
     at,
     seq,
     digests,
-    stable: digests.length >= 3 && at - start >= 8000,
+    times,
+    stable: digests.length >= 3 && at - start >= 8000 && at - start < 45000,
   };
 }

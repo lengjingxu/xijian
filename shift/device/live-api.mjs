@@ -35,7 +35,15 @@ export async function liveApi(
         service.view().tables.find((row) => row.id === id).version
     )
       return send({ error: "桌次已变化，请重新核对" }, 409);
-    return send(await service.refresh(id, req.headers["x-region-version"]));
+    const action = req.headers["x-observe"];
+    if (!["once", "start", "next", "stop"].includes(action))
+      return send({ error: "请在新版值班台明确选择观察方式" }, 409);
+    return send(
+      await service.refresh(id, req.headers["x-region-version"], {
+        action,
+        ticket: req.headers["x-watch"],
+      }),
+    );
   }
   if (pathname !== "/live/calibration") return send({}, 404);
   let raw = "";
