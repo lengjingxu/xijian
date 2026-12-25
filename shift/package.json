@@ -7,6 +7,7 @@
     "test": "node --test test.mjs station.test.mjs device/*.test.mjs",
     "qa:live-offline": "node device/live-ui-offline.mjs",
     "start": "node server.mjs",
+    "build:seat": "mkdir -p .build && swiftc -O device/seat-vision.swift -o .build/seat-vision",
     "build": "node build.mjs && node --check phase1/manager/manager.js && node --check phase1/host/main.mjs",
     "manager": "node phase1/host/main.mjs",
     "test:phase1": "node --test phase1/*/*.test.mjs",

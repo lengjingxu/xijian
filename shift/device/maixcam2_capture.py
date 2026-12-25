@@ -158,7 +158,7 @@ def pool_reset():
     return True
 
 
-def capture_once(width: int, height: int, quality: int, reopen_check: bool) -> tuple[bytes, dict]:
+def capture_once(width: int, height: int, quality: int, reopen_check: bool, local_seat=False) -> tuple[bytes, dict]:
     cam = None
     closed = False
     frames = 0
@@ -168,8 +168,25 @@ def capture_once(width: int, height: int, quality: int, reopen_check: bool) -> t
         try:
             cam = open_camera(width, height)
         except Exception as first:
-            pool_reset()
+            if local_seat:
+                # Never reset a shared pool or remove a different owner's marker.
+                detail = str(first).lower()
+                if any(x in detail for x in ("busy", "occupied", "in use")):
+                    raise
+                if not any(x in detail for x in ("vi init", "vi_init", "vi open", "init vi",
+                                                  "vi failed", "vi module", "pool", "0x800b")):
+                    raise
+                if BUSY.read_text().strip() != str(os.getpid()):
+                    raise
+                for path in Path("/proc").glob("[0-9]*/comm"):
+                    if path.exists() and any(k in path.read_text().lower() for k in
+                                             ("camera", "rtsp", "video", "capture", "map_")):
+                        raise
+            else:
+                pool_reset()
             time.sleep(0.3)
+            if local_seat and BUSY.read_text().strip() != str(os.getpid()):
+                raise
             try:
                 cam = open_camera(width, height)
             except Exception:
@@ -226,6 +243,7 @@ def main(argv=None) -> int:
     parser.add_argument("--out", default="")
     parser.add_argument("--emit", action="store_true", help="在 stdout 输出 BEGIN/END 二进制帧")
     parser.add_argument("--reopen-check", action="store_true")
+    parser.add_argument("--local-seat", action="store_true")
     args = parser.parse_args(argv)
 
     base = {
@@ -248,7 +266,7 @@ def main(argv=None) -> int:
         busy = acquire_busy()
         busy_owned = True
         base.update(busy)
-        data, info = capture_once(args.width, args.height, args.quality, args.reopen_check)
+        data, info = capture_once(args.width, args.height, args.quality, args.reopen_check, args.local_seat)
         base.update(info)
         base["ok"] = True
     except CaptureError as exc:
