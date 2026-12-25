@@ -148,6 +148,82 @@ export function CloudObservation({ table, camera, now, notify }) {
       }
     }
   }
+  if (camera?.local) {
+    const { rows, rules } = camera.local;
+    const labels = {
+      baseline: "初次建档",
+      change: "变化已确认",
+      unchanged: "未变 · 跳过",
+      settling: "等待稳定",
+      sampling: "本地采样",
+      duplicate: "重复帧",
+    };
+    const seats = {
+      seated: "在座",
+      standing: "起身",
+      unseen: "空椅",
+      unknown: "座位不明",
+    };
+    const surfaces = {
+      dishes: "见菜",
+      remnants: "用过的餐具或残留",
+      tea: "茶水或未用餐具",
+      clean: "桌面清空",
+      unknown: "桌面不明",
+    };
+    const pct = (x) => (x == null ? "—" : (x * 100).toFixed(1) + "%");
+    return (
+      <section className="panel cloud-observation" aria-label="四桌变化观察">
+        <div className="line">
+          <h2>四桌变化观察</h2>
+          <small>松果 CAM · 分桌送模</small>
+        </div>
+        <p>
+          本地门槛 {pct(rules.change)} · 连续 {rules.frames} 帧跨{" "}
+          {rules.span / 1000} 秒 · 剩余 {camera.remaining} 次
+        </p>
+        {Object.keys(grant.zones).map((key) => {
+          const r = rows[key],
+            last = r?.last;
+          return (
+            <div className="seat-log" key={key}>
+              <strong>{key}</strong>
+              <div>
+                {r ? (
+                  <>
+                    <time>{time(r.at)}</time>　{labels[r.reason]}　桌面{" "}
+                    {pct(r.score?.table)} / 座位 {pct(r.score?.seat)}
+                    {r.status === "running"
+                      ? " · 正在判断"
+                      : r.status === "offline"
+                        ? " · 远程失败"
+                        : r.status === "limited"
+                          ? " · 已限流"
+                          : null}
+                  </>
+                ) : (
+                  "等待采样"
+                )}
+                {last && (
+                  <p>
+                    上次 {time(last.at)} · {seats[last.seat]} /{" "}
+                    {surfaces[last.surface]} · 席间{last.accepted}
+                  </p>
+                )}
+                {r?.review && (
+                  <strong>
+                    {r.review.due
+                      ? "已到复查时间，请现场核实"
+                      : "待复查 · " + r.review.secondsToReview + " 秒"}
+                  </strong>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </section>
+    );
+  }
   return (
     <section className="panel cloud-observation" aria-label="双模型观察">
       <div className="line">
