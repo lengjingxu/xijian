@@ -16,6 +16,47 @@ const windows = {
   table: "242:226:544:374",
   both: "548:516:516:158",
 };
+// Separate from the three default V2 views. Only the server may bind this
+// pair, before the first capture. The index is never a semantic observation.
+export const tablePair = "t01-center-v1";
+const tablePins = [
+  ["clean", "0d9d9a3e87d6924f13fbe91638d593578222a8afba04d72aa921f18f223d7cf3"],
+  ["left", "7a65db5060566a90cd7d8ef8df7563907bc2448d1f3f04bc5b1e9462d5842cff"],
+];
+export function requireTablePair(regions, purposes) {
+  const box = regions.T01;
+  if (
+    Object.keys(regions).length !== 1 ||
+    !box ||
+    purposes.T01 !== "table" ||
+    box[2] - box[0] !== 276 ||
+    box[3] - box[1] !== 156
+  )
+    throw Error("此受控素材仅限 T01 桌心 276×156");
+}
+async function tableReferences() {
+  if (!references.has(tablePair)) {
+    const load = Promise.all(
+      tablePins.map(async ([name, pin]) => {
+        const bytes = readFileSync(
+          new URL("../frames/T01-" + name + ".jpg", import.meta.url),
+        );
+        if (hash(bytes) !== pin) throw Error("桌心素材版本不符");
+        return {
+          small: await rgb(
+            bytes,
+            "crop=276:156:456:218,scale=48:48:flags=area",
+            48,
+            48,
+          ),
+          native: await rgb(bytes, "crop=276:156:456:218", 276, 156),
+        };
+      }),
+    );
+    references.set(tablePair, load);
+  }
+  return references.get(tablePair);
+}
 const references = new Map();
 
 function rgb(bytes, filter, width, height) {
@@ -174,4 +215,85 @@ export async function checkScene(
   if (approved && !approved.some((ref) => compatible(pixels, ref, w, h)))
     throw Error("受控区域变化超出已复核的两帧");
   return pixels;
+}
+
+// Require different, uniquely matched views for the local review. After
+// approval the live pixels must also match that same reviewed view.
+export async function checkTablePair(jpeg, box, { index, approved }) {
+  const [x, y, r, b] = box;
+  const w = r - x,
+    h = b - y;
+  if (w !== 276 || h !== 156) throw Error("桌心尺寸不符");
+  const refs = await tableReferences();
+  const preview = await rgb(jpeg, "scale=48:48:flags=area", 48, 48);
+  const ids = [0, 1].filter(
+    (i) => matches(preview, refs[i].small) && texture(preview, refs[i].small),
+  );
+  if (ids.length !== 1 || (approved === undefined && ids[0] !== index))
+    throw Error("受控桌心内容或双帧顺序不符");
+  const pixels = await rgb(jpeg, "null", w, h);
+  if (
+    approved !== undefined &&
+    (!Array.isArray(approved) ||
+      approved.length !== 2 ||
+      approved[ids[0]]?.length !== pixels.length ||
+      !compatible(pixels, approved[ids[0]], w, h))
+  )
+    throw Error("桌心超出复核范围");
+  return pixels;
+}
+
+// A preview checks spatial structure in its own right. Compare signed local
+// changes on both axes, not absolute levels. No response fitted to the frame.
+function differences(pixels, vertical) {
+  const result = new Int16Array(pixels.length);
+  for (let y = 0; y < 156; y++)
+    for (let x = 0; x < 276; x++) {
+      const i = 3 * (276 * y + x);
+      const before = vertical
+        ? 3 * (276 * Math.max(0, y - 3) + x)
+        : i - 3 * Math.min(x, 3);
+      const after = vertical
+        ? 3 * (276 * Math.min(155, y + 3) + x)
+        : i + 3 * Math.min(275 - x, 3);
+      for (let c = 0; c < 3; c++)
+        result[i + c] = pixels[after + c] - pixels[before + c];
+    }
+  return result;
+}
+
+// For private previews only. The live gate above never uses this result.
+export async function previewDiagnostics(jpeg, index) {
+  const refs = await tableReferences();
+  const ref = refs[index];
+  if (!ref) throw Error("预览素材未绑定");
+  const small = await rgb(jpeg, "scale=48:48:flags=area", 48, 48);
+  const pixels = await rgb(jpeg, "null", 276, 156);
+  try {
+    if (
+      !texture(small, ref.small) ||
+      ![false, true].every((vertical) =>
+        nativeStructure(
+          differences(pixels, vertical),
+          differences(ref.native, vertical),
+          276,
+          156,
+        ),
+      )
+    )
+      throw Error("桌心结构异常，检查错位或遮挡");
+    // Missing a colour match cannot authorize a transfer or suppress a preview.
+    return refs.map(({ small: r }) => ({
+      mae: Number(
+        (
+          small.reduce((sum, v, i) => sum + Math.abs(v - r[i]), 0) /
+          small.length
+        ).toFixed(3),
+      ),
+      matches: matches(small, r) && texture(small, r),
+    }));
+  } finally {
+    small.fill(0);
+    pixels.fill(0);
+  }
 }
