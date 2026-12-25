@@ -42,12 +42,15 @@ async function tableReferences() {
           new URL("../frames/T01-" + name + ".jpg", import.meta.url),
         );
         if (hash(bytes) !== pin) throw Error("桌心素材版本不符");
-        return rgb(
-          bytes,
-          "crop=276:156:456:218,scale=48:48:flags=area",
-          48,
-          48,
-        );
+        return {
+          small: await rgb(
+            bytes,
+            "crop=276:156:456:218,scale=48:48:flags=area",
+            48,
+            48,
+          ),
+          native: await rgb(bytes, "crop=276:156:456:218", 276, 156),
+        };
       }),
     );
     references.set(tablePair, load);
@@ -224,7 +227,7 @@ export async function checkTablePair(jpeg, box, { index, approved }) {
   const refs = await tableReferences();
   const preview = await rgb(jpeg, "scale=48:48:flags=area", 48, 48);
   const ids = [0, 1].filter(
-    (i) => matches(preview, refs[i]) && texture(preview, refs[i]),
+    (i) => matches(preview, refs[i].small) && texture(preview, refs[i].small),
   );
   if (ids.length !== 1 || (approved === undefined && ids[0] !== index))
     throw Error("受控桌心内容或双帧顺序不符");
@@ -238,4 +241,59 @@ export async function checkTablePair(jpeg, box, { index, approved }) {
   )
     throw Error("桌心超出复核范围");
   return pixels;
+}
+
+// A preview checks spatial structure in its own right. Compare signed local
+// changes on both axes, not absolute levels. No response fitted to the frame.
+function differences(pixels, vertical) {
+  const result = new Int16Array(pixels.length);
+  for (let y = 0; y < 156; y++)
+    for (let x = 0; x < 276; x++) {
+      const i = 3 * (276 * y + x);
+      const before = vertical
+        ? 3 * (276 * Math.max(0, y - 3) + x)
+        : i - 3 * Math.min(x, 3);
+      const after = vertical
+        ? 3 * (276 * Math.min(155, y + 3) + x)
+        : i + 3 * Math.min(275 - x, 3);
+      for (let c = 0; c < 3; c++)
+        result[i + c] = pixels[after + c] - pixels[before + c];
+    }
+  return result;
+}
+
+// For private previews only. The live gate above never uses this result.
+export async function previewDiagnostics(jpeg, index) {
+  const refs = await tableReferences();
+  const ref = refs[index];
+  if (!ref) throw Error("预览素材未绑定");
+  const small = await rgb(jpeg, "scale=48:48:flags=area", 48, 48);
+  const pixels = await rgb(jpeg, "null", 276, 156);
+  try {
+    if (
+      !texture(small, ref.small) ||
+      ![false, true].every((vertical) =>
+        nativeStructure(
+          differences(pixels, vertical),
+          differences(ref.native, vertical),
+          276,
+          156,
+        ),
+      )
+    )
+      throw Error("桌心结构异常，检查错位或遮挡");
+    // Missing a colour match cannot authorize a transfer or suppress a preview.
+    return refs.map(({ small: r }) => ({
+      mae: Number(
+        (
+          small.reduce((sum, v, i) => sum + Math.abs(v - r[i]), 0) /
+          small.length
+        ).toFixed(3),
+      ),
+      matches: matches(small, r) && texture(small, r),
+    }));
+  } finally {
+    small.fill(0);
+    pixels.fill(0);
+  }
 }
