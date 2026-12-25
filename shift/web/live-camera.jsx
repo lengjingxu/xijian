@@ -3,6 +3,7 @@ import { Button } from "./button";
 
 const landmark = "固定参照";
 export function LiveCamera({ state, notify, sync, request }) {
+  const local = state.camera.source === "local-seat";
   const active = state.camera.calibration;
   const [frame, setFrame] = useState(null),
     [boxes, mark] = useState({}),
@@ -36,6 +37,7 @@ export function LiveCamera({ state, notify, sync, request }) {
         body: JSON.stringify({
           type,
           token: frame?.token,
+          scope: local ? "local-seat" : undefined,
           localOnly: type === "baseline",
           authorize: type === "approve" && consent,
           anchor,
@@ -167,8 +169,11 @@ export function LiveCamera({ state, notify, sync, request }) {
         {frame && !review && (
           <>
             <p>
-              先框选不会移动的高对比标记，再依次框选单桌。不要包含邻桌或人脸。每框至少
-              32×32，框间至少留 8
+              先框选不会移动的高对比标记。
+              {local
+                ? "每桌仅框一处座位，右侧完整拍入椅背和坐垫，左侧保留固定桌沿。先保持空座采集参照。"
+                : "再依次框选单桌。"}
+              不要包含邻桌或人脸。每框至少 32×32，框间至少留 8
               像素。桌面太小、被遮挡或相邻过近时，请调整机位或分区拍摄，再重新取基准帧。不要扩大选框来包含邻桌。
             </p>
             <div className="choose">
@@ -216,7 +221,9 @@ export function LiveCamera({ state, notify, sync, request }) {
                 checked={consent}
                 onChange={(e) => agree(e.target.checked)}
               />{" "}
-              确认框内无邻桌或隐私信息，授权本次运行发送所选桌区裁图及脱敏业务摘要。已落座或手动启动的桌将定期请求云端，可能计费。
+              {local
+                ? "确认无邻桌、人脸或隐私信息，仅授权本次运行在本机观察选中座位与桌沿，不留图。回到值班台手动开启。"
+                : "确认框内无邻桌或隐私信息，授权本次运行发送所选桌区裁图及脱敏业务摘要。已落座或手动启动的桌将定期请求云端，可能计费。"}
             </label>
             <div className="actions">
               <Button
@@ -228,7 +235,7 @@ export function LiveCamera({ state, notify, sync, request }) {
             </div>
           </>
         )}
-        {!state.camera.hasKey && <p>云端未配置，仅可在本机标定。</p>}
+        {!local && !state.camera.hasKey && <p>云端未配置，仅可在本机标定。</p>}
         {error && <p role="alert">{error}</p>}
       </aside>
     </div>

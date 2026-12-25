@@ -2,48 +2,88 @@ import { liveApi, livePath } from "./device/live-api.mjs";
 import { reviewRoute } from "./review-route.mjs";
 import { createServer } from "node:http";
 import { floor } from "./floor.mjs";
+import { createSeatService } from "./device/local-seat.mjs";
 import { createLiveService } from "./device/live-service.mjs";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { execFileSync } from "node:child_process";
-process.chdir(fileURLToPath(new URL(".", import.meta.url)));
-const port = Number(process.env.PORT || 5167),
-  host = "127.0.0.1:" + port;
-mkdirSync("data", { recursive: true, mode: 0o700 });
-process.umask(0o077);
-const mode = process.env.SHIFT_MODE || "replay";
-if (!["replay", "cloud", "live"].includes(mode)) {
-  console.error("SHIFT_MODE 只能为 replay、cloud 或 live");
-  process.exit(1);
-}
-const key = process.env.MODELBEST_API_KEY || "";
-const live =
-  mode === "live"
-    ? createLiveService({
-        host: process.env.SHIFT_CAMERA_HOST || "10.228.11.1",
-        user: process.env.SHIFT_CAMERA_USER || "root",
-        key,
-      })
-    : null;
+const root = fileURLToPath(new URL(".", import.meta.url));
+export function startServer({ readCamera } = {}) {
+  if (import.meta.main) process.chdir(root);
+  const port = Number(process.env.PORT || 5167),
+    host = "127.0.0.1:" + port;
+  if (process.env.STORE_DB !== ":memory:")
+    mkdirSync("data", { recursive: true, mode: 0o700 });
+  process.umask(0o077);
+  const mode = process.env.SHIFT_MODE || "replay";
+  if (!["replay", "cloud", "live"].includes(mode)) {
+    throw Error("SHIFT_MODE 只能为 replay、cloud 或 live");
+  }
+  const vision = process.env.SHIFT_VISION;
+  if (
+    vision !== undefined &&
+    (mode !== "live" || !["local-seat", "cloud"].includes(vision))
+  )
+    throw Error("SHIFT_VISION 仅支持 live 的 local-seat 或 cloud");
+  const local = vision === "local-seat";
+  const key = local ? "" : process.env.MODELBEST_API_KEY || "";
+  const options = {
+    host: process.env.SHIFT_CAMERA_HOST || "10.228.11.1",
+    user: process.env.SHIFT_CAMERA_USER || "root",
+    readCamera,
+  };
+  const live =
+    mode !== "live"
+      ? null
+      : local
+        ? createSeatService(options)
+        : createLiveService({ ...options, key });
 
-execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-const service = floor(
-  process.env.STORE_DB || "data/verified-" + mode + ".sqlite",
-  mode,
-  mode === "replay" && process.env.SHIFT_TEST === "rework"
-    ? ["dirty", "dirty", "dirty", "clean"]
-    : mode === "replay" && process.env.SHIFT_TEST === "normal"
-      ? ["dirty", "dirty", "clean"]
-      : undefined,
-  undefined,
-  { live },
-);
-const timer = setInterval(
-  () => service.tick().catch((error) => console.error(error.message)),
-  500,
-);
-const server = createServer(async (req, res) => {
+  execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+  const service = floor(
+    process.env.STORE_DB ||
+      (local ? ":memory:" : "data/verified-" + mode + ".sqlite"),
+    mode,
+    mode === "replay" && process.env.SHIFT_TEST === "rework"
+      ? ["dirty", "dirty", "dirty", "clean"]
+      : mode === "replay" && process.env.SHIFT_TEST === "normal"
+        ? ["dirty", "dirty", "clean"]
+        : undefined,
+    undefined,
+    { live },
+  );
+  const timer = setInterval(
+    () => service.tick().catch((error) => console.error(error.message)),
+    500,
+  );
+  const server = createServer((req, res) =>
+    handle({ host, mode, service, live, key }, req, res),
+  ).listen(port, "127.0.0.1", () => console.log("http://" + host, mode));
+
+  let stopping;
+  function shutdown() {
+    if (!stopping)
+      stopping = new Promise((resolve, reject) => {
+        clearInterval(timer);
+        setTimeout(() => server.closeAllConnections(), 1000).unref();
+        server.close(() => service.close().then(resolve, reject));
+      });
+    return stopping;
+  }
+  return { server, shutdown };
+}
+if (import.meta.main) {
+  const { shutdown } = startServer();
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+    process.on(signal, () =>
+      shutdown().catch(() => {
+        console.error("未能正常关闭运行模块");
+        process.exitCode = 1;
+      }),
+    );
+}
+async function handle({ host, mode, service, live, key }, req, res) {
   const url = new URL("http://" + host + req.url);
   const send = (body, status = 200) => {
     res.writeHead(status, {
@@ -152,11 +192,11 @@ const server = createServer(async (req, res) => {
       if (
         !mime ||
         !/^[-a-zA-Z0-9_.]+$/.test(path) ||
-        !existsSync("public/" + path)
+        !existsSync(root + "public/" + path)
       )
         return send({}, 404);
       res.writeHead(200, { "Content-Type": mime });
-      return res.end(readFileSync("public/" + path));
+      return res.end(readFileSync(root + "public/" + path));
     }
     if (
       req.method !== "POST" ||
@@ -215,20 +255,4 @@ const server = createServer(async (req, res) => {
       409,
     );
   }
-}).listen(port, "127.0.0.1", () => console.log("http://" + host, mode));
-
-let stopping = false;
-function shutdown() {
-  if (stopping) return;
-  stopping = true;
-  clearInterval(timer);
-  setTimeout(() => server.closeAllConnections(), 1000).unref();
-  server.close(() =>
-    service.close().catch(() => {
-      console.error("未能正常关闭运行模块");
-      process.exitCode = 1;
-    }),
-  );
 }
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
-  process.on(signal, shutdown);

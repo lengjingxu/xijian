@@ -25,6 +25,7 @@ export function createAgent({
   storeKey = "lunch",
   runId = "demo",
   observe,
+  seatOnly = false,
   decide,
   checkpoint,
   calibration,
@@ -74,6 +75,7 @@ export function createAgent({
   let rows = new Map(),
     busy = false,
     trusted = !checkpoint;
+  const followups = new Map();
   const queue = new Map(),
     regions = new Map();
   for (const review of state.reviews)
@@ -136,6 +138,7 @@ export function createAgent({
     rows.clear();
     gate.reset();
     for (const review of [...state.reviews]) book.cancel(review, now, reason);
+    followups.clear();
     queue.clear();
     regions.clear();
   }
@@ -151,7 +154,7 @@ export function createAgent({
     Object.assign(job, extra);
     queue.set(tableKey, job);
   }
-  function reconcile(now, observed) {
+  function reconcile(now, observed, verifiedEmpty) {
     for (const [tableKey, job] of queue)
       if (job.stamp !== stamp(rows.get(tableKey)) || now - job.queuedAt >= 45000) queue.delete(tableKey);
     for (const item of [...state.reviews])
@@ -169,7 +172,13 @@ export function createAgent({
     for (const row of rows.values()) {
       if (state.suspended[row.tableKey] === row.stamp && !state.clues[row.tableKey]) continue;
       delete state.suspended[row.tableKey];
-      const tasks = serviceTasks(row, now, state.clues[row.tableKey]);
+      const tasks = serviceTasks(row, now, state.clues[row.tableKey]).filter(
+        (task) => !seatOnly || task.action === "away" || task.action === "departure",
+      );
+      // A deadline cannot substitute for a fresh view of the empty chair.
+      if (seatOnly && tasks.some(t => t.action === "departure") &&
+          verifiedEmpty !== row.tableKey &&
+          !state.reviews.some(r => r.scope === row.scope && r.action === "departure")) continue;
       const wanted = new Set(tasks.map((task) => hash([task.action, task.target])));
       for (const review of [...state.reviews])
         if (review.scope === row.scope && !wanted.has(hash([review.action, review.target])))
@@ -225,6 +234,7 @@ export function createAgent({
           else reject(reason, tableKey, "camera", now);
           for (const [key, region] of regions)
             if (region.device === device && (!tableKey || key === tableKey)) {
+              followups.delete(key);
               regions.delete(key);
               fresh.delete(key);
               if (queue.get(key)?.visual) queue.delete(key);
@@ -236,8 +246,15 @@ export function createAgent({
         regions.set(tableKey, { device, token, at: now });
         fresh.set(tableKey, result);
         if (queue.get(tableKey)?.visual && queue.get(tableKey).visual !== token) queue.delete(tableKey);
+        const pending = followups.get(tableKey);
+        if (pending && (pending.token !== token || pending.until <= now ||
+                        pending.stamp !== stamp(rows.get(tableKey)))) followups.delete(tableKey);
+        // Keep the final attempt for stable evidence on a new frame. It
+        // cannot carry over into another visual round or another visit.
+        const settled = frame.regions.find(r => r.tableKey === tableKey)?.stableSeat === true;
+        const check = followups.has(tableKey) && (pending.left > 1 || settled);
         if (
-          result.changed &&
+          (result.changed || check) &&
           state.online &&
           result.capturedAt >=
             Math.max(
@@ -246,11 +263,12 @@ export function createAgent({
               rows.get(tableKey)?.leftAt ?? 0,
             )
         )
-          schedule(tableKey, now, rows.get(tableKey)?.leftAt != null ? 1 : 3, { visual: token });
+          schedule(tableKey, now, rows.get(tableKey)?.leftAt != null ? 1 : 3, { visual: token, followup: !result.changed });
       }
     }
     for (const [key, region] of regions) {
       if (now - region.at < 1000 || fresh.has(key)) continue;
+      followups.delete(key);
       gate.reset(key);
       regions.delete(key);
       if (queue.get(key)?.visual) queue.delete(key);
@@ -386,6 +404,9 @@ export function createAgent({
     try {
       if (job.visual) {
         const { sample, frameSeq, capturedAt } = frame;
+        const retry = followups.get(job.tableKey);
+        if (job.followup && (!retry || retry.token !== job.visual || retry.until <= now)) return;
+        if (job.followup && --retry.left === 0) followups.delete(job.tableKey);
         const facts = await request(
           job,
           "V",
@@ -396,6 +417,14 @@ export function createAgent({
         );
         const row = rows.get(job.tableKey);
         if (!facts || !row || !current(job, clock())) return;
+        // A single inconclusive gate crossing must not strand a return. Only
+        // fresh frames from this round can spend its bounded recheck budget.
+        if (seatOnly) {
+          if (facts.visible && facts.seated !== null) followups.delete(job.tableKey);
+          else if (!job.followup) followups.set(job.tableKey, {
+            token: job.visual, stamp: job.stamp, until: capturedAt + 45000, left: 3,
+          });
+        }
         const clue = observeScene(row, frame, facts, state.clues[job.tableKey]);
         if (clue) state.clues[job.tableKey] = clue;
         else delete state.clues[job.tableKey];
@@ -415,9 +444,10 @@ export function createAgent({
     }
   }
   async function tick({
-    now = clock(),
+    now,
     snapshot: view,
     frames = [],
+    verifiedEmpty,
     online = view?.online,
     authorized = view?.authorized,
     authRev = view?.authRev,
@@ -442,7 +472,9 @@ export function createAgent({
         errors: [{ reason: "scope" }],
       };
     }
-    const badClock = !time(now) || clockTrusted === false || now < state.now || now !== clock();
+    const reading = clock();
+    if (now === undefined) now = reading;
+    const badClock = !time(now) || clockTrusted === false || now < state.now || now !== reading;
     const stale =
       (authRev != null && (!time(authRev) || authRev < state.authRev)) ||
       (view.lastSeq != null && (!time(view.lastSeq) || view.lastSeq < state.lastSeq)) ||
@@ -454,6 +486,7 @@ export function createAgent({
         stop("denied", badClock ? state.now : now);
       }
       state.generation++;
+      followups.clear();
       queue.clear();
       regions.clear();
       gate.reset();
@@ -481,6 +514,7 @@ export function createAgent({
     if (online != null && state.online !== online) {
       state.online = online === true;
       state.generation++;
+      followups.clear();
       queue.clear();
     }
     if (!state.online) fault("network", "offline", now);
@@ -490,11 +524,13 @@ export function createAgent({
     const next = project(view, now);
     for (const [key, row] of rows)
       if (next.get(key)?.scope !== row.scope) {
+        followups.delete(key);
         gate.reset(key);
         regions.delete(key);
       }
     rows = next;
-    reconcile(now);
+    if (seatOnly) book.expire(now);
+    reconcile(now, undefined, verifiedEmpty);
     const fresh = samples(frames, now);
     const released = frames.every((frame) => !frame?.busy && frame?.closed !== false);
     const job = released && choose(now, fresh);

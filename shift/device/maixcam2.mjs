@@ -66,9 +66,9 @@ export function cropJpeg(bytes, crop, { timeoutMs = 5000, native = false } = {})
   });
 }
 
-function ssh(host, user, args, timeout) {
+function ssh(host, user, args, timeout, source) {
   return new Promise((resolve, reject) => {
-    execFile(
+    const proc = execFile(
       "ssh",
       [
         "-o",
@@ -104,6 +104,10 @@ function ssh(host, user, args, timeout) {
         resolve(stdout);
       },
     );
+    if (source) {
+      proc.stdin.on("error", () => reject(Error("无法传入采集程序")));
+      proc.stdin.end(source);
+    }
   });
 }
 
@@ -145,19 +149,21 @@ export async function captureMaixcam2({
   busyRetries = 2,
   retryMs = 800,
   reopen = false,
+  localSeat = false,
   saveDir,
   remote = "/tmp/xijian-maixcam2/capture.py",
 }) {
-  const remoteScript = await ensureRemoteScript({ host, user, remote });
+  if (localSeat && saveDir) throw Error("本地座位模式禁止留图");
+  const remoteScript = localSeat ? "-" : await ensureRemoteScript({ host, user, remote });
   const args = [
     `python3 ${remoteScript} --emit --width ${width} --height ${height} --quality ${quality}` +
-      (reopen ? " --reopen-check" : ""),
+      (reopen ? " --reopen-check" : "") + (localSeat ? " --local-seat" : ""),
   ];
   let lastError;
   for (let attempt = 0; attempt <= busyRetries; attempt++) {
     let stdout;
     try {
-      stdout = await ssh(host, user, args, timeoutMs);
+      stdout = await ssh(host, user, args, timeoutMs, localSeat ? readFileSync(SCRIPT) : undefined);
     } catch (error) {
       lastError = error;
       if (/busy/.test(error.message)) {
@@ -173,7 +179,7 @@ export async function captureMaixcam2({
     try {
       parsed = parseCapture(stdout);
     } catch (error) {
-      throw CaptureBusyError(error.message);
+      throw new CaptureBusyError(error.message);
     }
     const { header, jpeg } = parsed;
     if (!header.ok) {

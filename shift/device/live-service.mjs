@@ -80,6 +80,7 @@ export function liveStation({
     watched.clear();
   }
   async function calibrate(event) {
+    if (event.scope != null && event.type !== "revoke") throw Error("请核对视觉模式");
     if (closed) throw Error("服务正在停止");
     if (
       event.type === "revoke" ||

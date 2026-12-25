@@ -1,3 +1,4 @@
+import { LocalSeat, seatAlerts } from "./local-seat";
 import { DeskAdvice } from "./context";
 import { Review } from "./review";
 import { Hall, TablePhotos } from "./photos";
@@ -438,7 +439,10 @@ function App() {
     latest = useRef(0);
   function sync(data) {
     if (data.now >= latest.current) {
-      if (!latest.current && data.mode === "live") go(0);
+      if (!latest.current && data.mode === "live") {
+        go(0);
+        if (data.camera?.source === "local-seat") select("T01");
+      }
       latest.current = data.now;
       set(data);
       disconnect(false);
@@ -459,10 +463,14 @@ function App() {
       return () => clearTimeout(timeout);
     }
   }, [toast]);
+  const localSeat = state?.camera?.source === "local-seat";
   const rows =
     state?.tables
       .flatMap((table) =>
-        alerts(table, state.now, state.config).map((alert) => ({
+        [
+          ...seatAlerts(table, state.now, localSeat && !offline),
+          ...alerts(table, state.now, state.config),
+        ].map((alert) => ({
           ...alert,
           id: table.id,
         })),
@@ -581,9 +589,11 @@ function App() {
                 : state.fixture
                   ? "测试夹具"
                   : state.mode === "live"
-                    ? state.agentOnline
-                      ? "实机 CAM"
-                      : "订单值班"
+                    ? localSeat
+                      ? "本地视觉"
+                      : state.agentOnline
+                        ? "实机 CAM"
+                        : "订单值班"
                     : "业务记录"}
             </span>{" "}
             <Button
@@ -613,9 +623,11 @@ function App() {
                 <small>
                   前厅　/　
                   {state.mode === "live"
-                    ? state.agentOnline
-                      ? "实机取帧 · 松果 CAM"
-                      : "订单计时 · 未取帧"
+                    ? localSeat
+                      ? "松果 CAM · 本地座位观察"
+                      : state.agentOnline
+                        ? "实机取帧 · 松果 CAM"
+                        : "订单计时 · 未取帧"
                     : state.mode === "cloud"
                       ? "业务记录 · 不推断历史画面"
                       : state.fixture
@@ -676,6 +688,20 @@ function App() {
                     </button>
                   )}
                 </section>
+                {localSeat && (
+                  <LocalSeat
+                    key={[
+                      id,
+                      table.version,
+                      state.camera.calibration.revision,
+                      offline,
+                    ].join("/")}
+                    table={table}
+                    now={now}
+                    camera={offline ? null : state.camera}
+                    notify={notify}
+                  />
+                )}
                 <article className="panel map">
                   <div className="line">
                     <h2>
@@ -762,7 +788,7 @@ function App() {
                     notify={notify}
                   />
                 )}
-                {!state.fixture && state.mode === "live" && (
+                {!state.fixture && state.mode === "live" && !localSeat && (
                   <DeskAdvice
                     table={table}
                     online={state.agentOnline}
