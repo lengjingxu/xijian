@@ -218,6 +218,7 @@ test("同一授权与订单下，稳定桌面分流。桌位、撤权与业务�
     update(view, { type: "order", id, items: sample }, now - 1080000);
   }
   const status = () => ({
+    source: "controlled-v2",
     device: "local",
     revision,
     regions,
@@ -256,6 +257,7 @@ test("同一授权与订单下，稳定桌面分流。桌位、撤权与业务�
           at: now,
           seq,
           digest: hash(jpeg),
+          source: "controlled-v2",
           device: "local",
           purpose: "both",
           revision,

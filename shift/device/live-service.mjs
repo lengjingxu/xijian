@@ -10,7 +10,7 @@ import {
   unpack,
 } from "../agent.mjs";
 import { stamp, visitOf } from "../station.mjs";
-import { calibratedCamera } from "./live-calibration.mjs";
+import { calibratedCamera, controlledSource } from "./live-calibration.mjs";
 import { advanceEvidence, liveFacts } from "./live-evidence.mjs";
 import { recognizeLive, visionModel } from "./live-vision.mjs";
 import { seatReview } from "./live-review.mjs";
@@ -204,6 +204,8 @@ export function liveStation({ camera, key, clock, snapshot }) {
       const { at, seq, digest, device, crop, jpeg, purpose } = sample;
       const age = () => clock() - at;
       if (
+        sample.source !== controlledSource ||
+        layout.source !== controlledSource ||
         sample.id !== id ||
         sample.revision !== revision ||
         layout.device !== device ||

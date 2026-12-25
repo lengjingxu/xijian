@@ -4,6 +4,20 @@ import { randomUUID } from "node:crypto";
 import { hash } from "../../edge-runtime/device.mjs";
 import { captureMaixcam2, cropJpeg } from "./maixcam2.mjs";
 
+// Server assigned. The controlled-v1 wire protocol does not select a policy.
+export const controlledSource = "controlled-v2";
+const fields = new Set([
+  "type",
+  "scope",
+  "token",
+  "anchor",
+  "purposes",
+  "regions",
+  "localOnly",
+  "authorize",
+  "controlled",
+  "sendCrops",
+]);
 export const tableIds = Array.from({ length: 8 }, (_, i) => "T0" + (i + 1));
 const ttl = 120000;
 const width = 640,
@@ -134,6 +148,7 @@ export function calibratedCamera({
       revoke("本次授权已过期，请重新标定");
     return active
       ? {
+          source: active.source,
           revision: active.revision,
           device: active.device,
           width,
@@ -230,7 +245,10 @@ export function calibratedCamera({
       revoke();
       return status();
     }
-    if (event.scope !== "controlled-v1")
+    if (
+      event.scope !== "controlled-v1" ||
+      Object.keys(event).some((k) => !fields.has(k))
+    )
       throw Error("请在新版机位页核对模拟餐厅授权范围");
     if (event.type === "baseline") {
       if (busy || event.localOnly !== true)
@@ -270,6 +288,7 @@ export function calibratedCamera({
       )
         throw Error("逐桌选择座位、桌心或明确同框授权");
       const layout = {
+        source: controlledSource,
         purposes,
         approved: {},
         device: start.device,
@@ -375,6 +394,7 @@ export function calibratedCamera({
     }
     requireRegion(id, revision);
     return {
+      source: layout.source,
       purpose: layout.purposes[id],
       id,
       revision,
