@@ -243,3 +243,81 @@ test("unknown, used, clean, unserved, dishes and occupied are independent fields
   i.review.state = "away";
   assert.equal(decisionInput(i).已有复查.剩余秒, 92);
 });
+
+function streamed() {
+  const { options, state } = fixture();
+  const { read } = options;
+  const streamId = "22".repeat(16);
+  const movie =
+    "b6e67e7787173fe96afb04394549775c2450b0e2ece1b9a07066f77da79d936b";
+  let n = 0;
+  state.held = true;
+  options.scene = "hall";
+  options.stream = {
+    id: streamId,
+    owns: (id) => id === streamId && state.held,
+  };
+  options.read = async () => {
+    const r = await read();
+    Object.assign(
+      r.frame.telemetry,
+      {
+        stream_id: streamId,
+        frame_no: ++n,
+        camera_closed: false,
+        busy_acquired: true,
+        busy_released: false,
+        busy_exists_after: true,
+      },
+      state.patch,
+    );
+    return { ...r, sourceHash: state.asset ?? movie };
+  };
+  options.save = async (_, sample) => state.saved.push(sample);
+  return { options, state };
+}
+test("one live film lease carries fresh sensor evidence and loss revokes it", async () => {
+  const { state, options } = streamed();
+  for (const stream of [null, {}, { ...options.stream, id: "bad" }])
+    assert.throws(() => panoramaCamera({ ...options, stream }));
+  assert.throws(() => panoramaCamera({ ...options, scene: "four" }));
+  const camera = panoramaCamera(options);
+  const layout = await openPanorama(camera);
+  const sample = await camera.capture("T01", layout.revision);
+  assert.equal(state.saved[0].streamFrame, 3);
+  assert.equal(state.saved[0].deviceAt, sample.at);
+  assert.match(state.saved[0].frameDigest, /^[a-f0-9]{64}$/);
+  state.held = false;
+  assert.deepEqual(camera.status().regions, {});
+  state.held = true;
+  assert.throws(() => camera.capture("T01", layout.revision));
+});
+test("film lease rejects stale, foreign, released or unprotected frames and stills", async () => {
+  for (const change of [
+    { patch: { stream_id: "33".repeat(16) } },
+    { patch: { frame_no: 2 } },
+    { patch: { busy_acquired: false } },
+    { patch: { busy_released: true } },
+    { patch: { camera_closed: true } },
+    { patch: { busy_exists_after: false } },
+    { asset: sourceHash },
+    { drift: 5 },
+    { safe: false },
+  ]) {
+    const { state, options } = streamed();
+    const cam = panoramaCamera(options);
+    const layout = await openPanorama(cam);
+    Object.assign(state, change);
+    await assert.rejects(async () => cam.capture("T01", layout.revision));
+    assert.equal(state.saved.length, 0);
+    assert.deepEqual(cam.status().regions, {});
+  }
+  const { options, state } = streamed();
+  options.save = async () => {
+    state.held = false;
+  };
+  const cam = panoramaCamera(options);
+  const layout = await openPanorama(cam);
+  await assert.rejects(async () => cam.capture("T01", layout.revision));
+  assert.deepEqual(cam.status().regions, {});
+});

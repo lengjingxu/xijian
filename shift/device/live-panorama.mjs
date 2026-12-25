@@ -28,6 +28,8 @@ const scenes = {
     },
   },
 };
+const movie =
+  "b6e67e7787173fe96afb04394549775c2450b0e2ece1b9a07066f77da79d936b";
 const control = Symbol("guarded panorama");
 export const openPanorama = (station) =>
   station.calibrate({ type: "approve", control });
@@ -40,6 +42,7 @@ export function panoramaCamera({
   guard,
   register,
   save,
+  stream,
 }) {
   if (
     !Object.hasOwn(scenes, scene) ||
@@ -50,6 +53,48 @@ export function panoramaCamera({
   )
     throw Error("缺少独立餐厅全景授权");
   const { assets, targets } = scenes[scene];
+  // The exclusive stream is an explicit in-process capability. Snapshot
+  // its identity, never guess capture mode from frame metadata.
+  const continuous = stream !== undefined;
+  const streamId = stream?.id;
+  const owns = stream?.owns;
+  if (
+    continuous &&
+    (scene !== "hall" ||
+      typeof streamId !== "string" ||
+      !/^[0-9a-f]{32}$/.test(streamId) ||
+      typeof owns !== "function")
+  )
+    throw Error("缺少受保护的全景视频会话");
+  function protectedNow() {
+    try {
+      return guard() === true && (!continuous || owns(streamId) === true);
+    } catch {
+      return false;
+    }
+  }
+  let lastFrame = 0,
+    lastDeviceAt = 0;
+  function exclusive(m, at) {
+    if (!continuous)
+      return (
+        m.camera_closed === true &&
+        !!m.busy_acquired &&
+        !!m.busy_released &&
+        m.busy_exists_after === false &&
+        m.stream_id === undefined
+      );
+    return (
+      m.camera_closed === false &&
+      m.busy_acquired === true &&
+      m.busy_released === false &&
+      m.busy_exists_after === true &&
+      m.stream_id === streamId &&
+      Number.isSafeInteger(m.frame_no) &&
+      m.frame_no > lastFrame &&
+      at > lastDeviceAt
+    );
+  }
   let grant,
     geometry,
     boot,
@@ -68,7 +113,7 @@ export function panoramaCamera({
       grant &&
       (Date.now() < grant.approvedAt ||
         Date.now() >= grant.until ||
-        guard() !== true)
+        !protectedNow())
     )
       revoke();
     return grant
@@ -89,7 +134,7 @@ export function panoramaCamera({
     let frame, pixels, jpeg;
     const verify = () => {
       if (
-        guard() !== true ||
+        !protectedNow() ||
         generation !== epoch ||
         Date.now() - start > 15000 ||
         (id && (!grant || Date.now() >= grant.until))
@@ -104,15 +149,12 @@ export function panoramaCamera({
       const { at, sourceHash } = result;
       const m = frame.telemetry;
       if (
-        !assets.includes(sourceHash) ||
+        (continuous ? sourceHash !== movie : !assets.includes(sourceHash)) ||
         frame.device !== device ||
         !m ||
         m.hostname !== device.split("#")[1] ||
         frame.saved ||
-        m.camera_closed !== true ||
-        !m.busy_acquired ||
-        !m.busy_released ||
-        m.busy_exists_after !== false ||
+        !exclusive(m, frame.at) ||
         !Number.isSafeInteger(at) ||
         at < start ||
         at > Date.now() ||
@@ -162,6 +204,10 @@ export function panoramaCamera({
       geometry ??= structuredClone({ crop, marks });
       boot = frame.bootId;
       last = at;
+      if (continuous) {
+        lastFrame = m.frame_no;
+        lastDeviceAt = frame.at;
+      }
       jpeg = await cropJpeg(frame.jpeg, crop, { native: true });
       const decoded = await gray(jpeg, 448, 252);
       decoded.fill(0);
@@ -183,6 +229,13 @@ export function panoramaCamera({
       await save(jpeg, {
         ...structuredClone(sample),
         sourceHash,
+        ...(continuous
+          ? {
+              streamFrame: lastFrame,
+              deviceAt: lastDeviceAt,
+              frameDigest: frame.digest,
+            }
+          : {}),
         marks: structuredClone(marks),
         scene,
       });
@@ -216,7 +269,7 @@ export function panoramaCamera({
       baseline === review ||
       generation !== epoch ||
       Date.now() - start > 120000 ||
-      guard() !== true
+      !protectedNow()
     )
       throw Error("全景双帧无效");
     const approvedAt = Date.now(),
