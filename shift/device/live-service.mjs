@@ -22,6 +22,7 @@ export function createLiveService({
   key,
   clock = Date.now,
   readCamera,
+  screenProfile,
 }) {
   if (!host) throw Error("需要松果 CAM 地址");
   const camera = calibratedCamera({
@@ -30,6 +31,7 @@ export function createLiveService({
     clock,
     readCamera,
     timeoutMs: 12000,
+    screenProfile,
   });
   return {
     connect: (snapshot) => liveStation({ camera, key, clock, snapshot }),

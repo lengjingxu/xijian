@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 // Offline-only server capability. Not an HTTP route, environment switch
 // or camera provider. Its output never enters the live upload pipeline.
 export { createStoreSurvey, storeSource } from "./device/store-geometry.mjs";
-export function startServer({ readCamera } = {}) {
+export function startServer({ readCamera, screenProfile } = {}) {
   if (import.meta.main) process.chdir(root);
   const port = Number(process.env.PORT || 5167);
   let host;
@@ -36,6 +36,7 @@ export function startServer({ readCamera } = {}) {
     host: process.env.SHIFT_CAMERA_HOST || "10.228.11.1",
     user: process.env.SHIFT_CAMERA_USER || "root",
     readCamera,
+    screenProfile,
   };
   const live = mode !== "live" ? null : createLiveService({ ...options, key });
 

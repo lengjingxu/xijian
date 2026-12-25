@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { hash } from "../../edge-runtime/device.mjs";
 
+import { nativeStructure, texture } from "./screen-response.mjs";
 const pins = [
   [0, "64ddbac65f80acb40dab92e7defbcd50ab8631ef368b0d7d5d353080180bdd06"],
   [120, "12d356ed3dc79f42aca39b383f56c81526d06f9a4e29e2e3313ec10a98526f72"],
@@ -50,15 +51,23 @@ function rgb(bytes, filter, width, height) {
     child.stdin.end(bytes);
   });
 }
-function templates(scope) {
+function templates(scope, native = false) {
+  const key = native ? scope + ":native" : scope;
   if (!Object.hasOwn(windows, scope)) throw Error("须明确桌心或座位授权");
-  if (!references.has(scope)) {
+  if (!references.has(key)) {
     const operation = Promise.all(
       pins.map(async ([n, pin]) => {
         const bytes = readFileSync(
           new URL("../review/media/v2-" + n + ".png", import.meta.url),
         );
         if (hash(bytes) !== pin) throw Error("受控素材版本不符");
+        if (native)
+          return rgb(
+            bytes,
+            "crop=" + windows.seat + ",scale=154:268:flags=area",
+            154,
+            268,
+          );
         return rgb(
           bytes,
           "crop=" + windows[scope] + ",scale=48:48:flags=area",
@@ -67,12 +76,12 @@ function templates(scope) {
         );
       }),
     ).catch(() => {
-      references.delete(scope);
+      references.delete(key);
       throw Error("受控素材不可用");
     });
-    references.set(scope, operation);
+    references.set(key, operation);
   }
-  return references.get(scope);
+  return references.get(key);
 }
 function matches(actual, expected) {
   let x = 0,
@@ -133,14 +142,35 @@ function compatible(actual, reference, w, h) {
   return total <= actual.length * 12;
 }
 
-export async function checkScene(jpeg, scope, [l, t, r, b], approved) {
+export async function checkScene(
+  jpeg,
+  scope,
+  [l, t, r, b],
+  approved,
+  response,
+) {
   const w = r - l,
     h = b - t;
   const refs = await templates(scope);
   const preview = await rgb(jpeg, "scale=48:48:flags=area", 48, 48);
-  if (!refs.some((ref) => matches(preview, ref)))
+  if (response === undefined && !refs.some((ref) => matches(preview, ref)))
     throw Error("受控模拟餐厅画面不匹配");
   const pixels = await rgb(jpeg, "null", w, h);
+  if (response !== undefined) {
+    if (!response || scope !== "seat" || w !== 154 || h !== 268)
+      throw Error("灰阶与授权范围不符");
+    const native = await templates(scope, true);
+    // The two supported V2 states (0, 145) must have a unique match.
+    const matchesPinned = [0, 2].filter((i) => {
+      const predicted = response.predict(refs[i]);
+      return (
+        matches(preview, predicted) &&
+        texture(preview, predicted) &&
+        nativeStructure(pixels, response.predict(native[i]), w, h)
+      );
+    });
+    if (matchesPinned.length !== 1) throw Error("受控模拟餐厅画面不匹配");
+  }
   if (approved && !approved.some((ref) => compatible(pixels, ref, w, h)))
     throw Error("受控区域变化超出已复核的两帧");
   return pixels;

@@ -1,3 +1,4 @@
+import { bindScreenResponse } from "./screen-response.mjs";
 import { checkScene } from "./controlled-scene.mjs";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -126,6 +127,7 @@ export function calibratedCamera({
   clock = Date.now,
   readCamera = captureMaixcam2,
   timeoutMs = 20000,
+  screenProfile,
 }) {
   let draft,
     expiry,
@@ -297,6 +299,11 @@ export function calibratedCamera({
         anchor,
         vector: signature(start.pixels, anchor),
       };
+      if (screenProfile !== undefined)
+        layout.response = bindScreenResponse(screenProfile, {
+          ...layout,
+          at: start.at,
+        });
       const frame = await read(layout);
       checkDraft(event.token, "baseline");
       match(frame.pixels, layout);
@@ -308,7 +315,15 @@ export function calibratedCamera({
               throw Error("本机裁剪失败，未发送");
             },
           );
-          pair.push(await checkScene(bytes, purposes[id], box));
+          pair.push(
+            await checkScene(
+              bytes,
+              purposes[id],
+              box,
+              undefined,
+              layout.response,
+            ),
+          );
           checkDraft(event.token, "baseline");
         }
         layout.approved[id] = pair;
@@ -386,7 +401,13 @@ export function calibratedCamera({
         );
     if (error > 8 * decoded.length) throw Error("实帧裁图与授权像素不符");
     try {
-      await checkScene(jpeg, layout.purposes[id], crop, layout.approved[id]);
+      await checkScene(
+        jpeg,
+        layout.purposes[id],
+        crop,
+        layout.approved[id],
+        layout.response,
+      );
     } catch {
       if (layout === active)
         revoke("受控模拟场景丢失或内容未通过复核，已撤销授权");
