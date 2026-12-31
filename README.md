@@ -36,3 +36,11 @@
 正式实机链路只允许松果 CAM 取帧、本地预处理、服务端 ModelBest MiniCPM-V-4.7-35B-A3B 识别、MiniCPM5-15B-A2.5B 决策、席间校验与展示。任何环节失败都不替换模型、不补写事实。旧 `local-seat` 配置会明确拒绝启动。普通 POS 计时独立显示。
 
 在 `shift` 目录运行 `SHIFT_MODE=live SHIFT_VISION=cloud STORE_DB=:memory: PORT=5167 node server.mjs` 可启动隔离值班台。启动和浏览页面不会自动采集或外发。当前只接受受控 V2 模拟餐厅，经双帧复核、选区授权并手动开始后才可能计费。详见[正式链路、复查条件与软件验证](shift/LIVE.md)。
+
+## 许可
+
+席间（Xijian）的自有代码及配套技术文档采用 [MIT 许可证](LICENSE)。
+
+第三方代码、依赖和运行时保留各自的许可证。分发前端构建产物时，请一并保留 [licenses/](licenses/) 中的相关声明。发布包内的 Node.js 和 FFmpeg 另附许可及相关材料。
+
+照片、视频、截图、演示材料、品牌标识及数据样本不在上述 MIT 授权范围内。公开展示不代表授予这些材料的再分发权。
