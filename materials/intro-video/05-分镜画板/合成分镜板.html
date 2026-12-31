@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>席间 · 店长助手 12 宫格分镜画板</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:#0f1412;color:#eef2ef;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+  .board{width:2816px;height:1584px;padding:36px 40px 32px;background:radial-gradient(1200px 700px at 20% -10%,#1d2a24 0,#0f1412 60%),#0f1412}
+  .head{display:flex;align-items:baseline;justify-content:space-between;border-bottom:1px solid #2c3a33;padding-bottom:14px;margin-bottom:22px}
+  .brand{display:flex;align-items:center;gap:16px}
+  .logo{width:46px;height:46px;border-radius:12px;background:#e58b2b;color:#141a17;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:24px}
+  h1{font-size:40px;margin:0;letter-spacing:1px;font-weight:700}
+  .head .meta{font-size:19px;color:#8fa398}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr);gap:18px;height:1426px}
+  .cell{background:#161e1b;border:1px solid #2c3a33;border-radius:12px;padding:12px 12px 10px;display:flex;flex-direction:column;position:relative;overflow:hidden}
+  .cell .top{display:flex;align-items:center;gap:10px;margin-bottom:8px;min-height:30px}
+  .num{background:#e58b2b;color:#141a17;font-weight:800;font-size:18px;border-radius:6px;padding:2px 9px;letter-spacing:1px}
+  .title{font-size:21px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .shot{flex:1;min-height:0;background:#0b100e;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+  .shot img{width:100%;height:100%;object-fit:cover;object-position:top center;display:block}
+  .shot.contain img{object-fit:contain}
+  .cap{font-size:15px;line-height:1.35;color:#a9bcb1;margin-top:8px;height:42px;overflow:hidden}
+  .cap b{color:#e58b2b;font-weight:600}
+  .cell.boundary{background:linear-gradient(160deg,#231a0f,#161e1b 70%);border-color:#5b3d19}
+  .boundary .big{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:14px;padding:6px}
+  .boundary .big strong{font-size:33px;line-height:1.35;color:#f6e8d6}
+  .boundary .big em{font-style:normal;font-size:20px;color:#e58b2b;letter-spacing:1px}
+  .boundary .big small{font-size:16px;color:#a9bcb1}
+  .tag{position:absolute;right:12px;top:12px;font-size:13px;color:#7d9186;background:#0e1411;border:1px solid #2c3a33;border-radius:5px;padding:2px 7px}
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="head">
+    <div class="brand"><div class="logo">席</div><h1>席间 · 店长助手 ｜ 项目介绍视频分镜板（12 宫格）</h1></div>
+    <div class="meta">真实界面素材合成 · 2026-12-22 · 建议送 Seedream 重绘参考</div>
+  </div>
+  <div class="grid">
+    <div class="cell">
+      <div class="top"><span class="num">01</span><span class="title">值班台全景 · 午市</span></div>
+      <div class="shot"><img src="../02-核心界面截图/01-desk-home.png" alt=""></div>
+      <div class="cap"><b>屏：</b>前厅八桌 + 桌卡 + 优先处理（T03 首菜超时 / T02 新客待接待）。<b>旁白：</b>午市最忙时，店长需要能分清先后的建议。</div>
+    </div>
+    <div class="cell">
+      <div class="top"><span class="num">02</span><span class="title">手机值班台</span></div>
+      <div class="shot contain"><img src="../02-核心界面截图/01-desk-home-mobile-390.png" alt=""></div>
+      <div class="cap"><b>屏：</b>390×844 窄屏，同一界面、无横向滚动。<b>旁白：</b>从大屏到手机，巡台也能看。</div>
+    </div>
+    <div class="cell">
+      <div class="top"><span class="num">03</span><span class="title">松果 CAM 实机取帧</span></div>
+      <div class="shot"><img src="../03-示例界面/live-5194-T03-desk.png" alt=""></div>
+      <div class="cap"><b>屏：</b>实机 CAM + 帧图 + 视觉证据「非餐桌」→ 端侧人工核对。<b>旁白：</b>松果 CAM 实机取帧，看不到餐桌就转人工核对。</div>
+    </div>
+    <div class="cell">
+      <div class="top"><span class="num">04</span><span class="title">T05 画面核验 · 初检</span></div>
+      <div class="shot"><img src="../02-核心界面截图/04-review-T05-left.png" alt=""></div>
+      <div class="cap"><b>屏：</b>主问「桌面整洁」vs 同图计数「3 盘 2 杯」→ 冲突，端侧「人工核对」。<b>旁白：</b>模型会看错，端侧不猜。</div>
+    </div>
+    <div class="cell">
+      <div class="top"><span class="num">05</span><span class="title">3 分钟复查</span></div>
+      <div class="shot"><img src="../02-核心界面截图/05-review-T05-review.png" alt=""></div>
+      <div class="cap"><b>屏：</b>等待复查（180 秒门槛），复查图仍冲突。<b>旁白：</b>没到 3 分钟不开任务，复查仍残留才继续。</div>
+    </div>
+    <div class="cell">
+      <div class="top"><span class="num">06</span><span class="title">收台未干净 · 返工</span></div>
+      <div class="shot"><img src="../03-示例界面/T05-四幕/T05-step-03-rework.png" alt=""></div>
+      <div class="cap"><b>屏：</b>「复拍未通过 · 仍需收台」，任务保留原处。<b>旁白：</b>复拍不通过就返工，不关单。</div>
+    </div>
+    <div class="cell">
+      <div class="top"><span class="num">07</span><span class="title">清台后 · 验收通过</span></div>
+      <div class="shot"><img src="../02-核心界面截图/07-review-T05-clean.png" alt=""></div>
+      <div class="cap"><b>屏：</b>清台后 0 盘 0 杯；回放「验收通过 · 已关单 / 可翻台」。<b>旁白：</b>干净了才通过，店长再决定翻台。</div>
+    </div>
+    <div class="cell">
+      <div class="top"><span class="num">08</span><span class="title">离席核款 · 端侧拦截</span></div>
+      <div class="shot"><img src="../02-核心界面截图/08-review-v1-75-payment.png" alt=""></div>
+      <div class="cap"><b>屏：</b>已核款仍建议 payment → 端侧「人工核对」拦截。<b>旁白：</b>模型不能自动扣款，错误的核款建议会被拦。</div>
+    </div>
+    <div class="cell">
+      <div class="top"><span class="num">09</span><span class="title">本桌 Agent · 首菜超时</span></div>
+      <div class="shot"><img src="../02-核心界面截图/02-table-T03-agent.png" alt=""></div>
+      <div class="cap"><b>屏：</b>T03 首菜超时 18 分、订单、记录催菜按钮。<b>旁白：</b>超时提醒给到店长，由店长决定催菜。</div>
+    </div>
+    <div class="cell">
+      <div class="top"><span class="num">10</span><span class="title">机位标定</span></div>
+      <div class="shot"><img src="../02-核心界面截图/09-camera.png" alt=""></div>
+      <div class="cap"><b>屏：</b>拖动框选单桌、T01–T08 桌号、仅本机。<b>旁白：</b>机位只在本机标定，不上传画面。</div>
+    </div>
+    <div class="cell">
+      <div class="top"><span class="num">11</span><span class="title">复盘归档</span></div>
+      <div class="shot"><img src="../02-核心界面截图/10-report-with-history.png" alt=""></div>
+      <div class="cap"><b>屏：</b>服务复盘全部记录，T05 已归档。<b>旁白：</b>每一桌的服务与验收都留档可复盘。</div>
+    </div>
+    <div class="cell boundary">
+      <div class="top"><span class="num">12</span><span class="title">产品边界收尾</span></div>
+      <div class="big">
+        <strong>只给建议<br>不派单 · 不关单<br>不扣款 · 不翻台</strong>
+        <em>多桌并行 / 端侧粗筛 / 回头客 · 进行中</em>
+        <small>席间 · 店长助手 ｜ 建议型店长助手</small>
+      </div>
+      <div class="cap"><b>旁白：</b>把判断交给模型，把决定留给真人店长。</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

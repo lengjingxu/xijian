@@ -1,0 +1,223 @@
+{
+  "capturedAt": "2026-12-22T01:41:04.701Z",
+  "state": {
+    "config": {
+      "welcome": 1,
+      "first": 12,
+      "dish": 20
+    },
+    "tables": [
+      {
+        "id": "T01",
+        "zone": "窗边",
+        "log": [],
+        "items": [],
+        "revision": 0,
+        "dirty": null,
+        "rect": [
+          0.18526785714285715,
+          0.4134114583333333,
+          0.25297619047619047,
+          0.265625
+        ],
+        "version": "empty:/0///0.18526785714285715,0.4134114583333333,0.25297619047619047,0.265625",
+        "station": null
+      },
+      {
+        "id": "T02",
+        "zone": "窗边",
+        "log": [],
+        "items": [],
+        "revision": 0,
+        "dirty": null,
+        "rect": [
+          0.25744047619047616,
+          0.24869791666666666,
+          0.25297619047619047,
+          0.265625
+        ],
+        "version": "empty:/0///0.25744047619047616,0.24869791666666666,0.25297619047619047,0.265625",
+        "station": null
+      },
+      {
+        "id": "T03",
+        "zone": "窗边",
+        "log": [],
+        "items": [],
+        "revision": 0,
+        "dirty": null,
+        "rect": [
+          0.06510416666666667,
+          0.509765625,
+          0.30505952380952384,
+          0.3203125
+        ],
+        "version": "empty:/0///0.06510416666666667,0.509765625,0.30505952380952384,0.3203125",
+        "station": {
+          "id": "T03",
+          "visit": "empty:",
+          "seq": 1797903660548,
+          "at": 1797903660496,
+          "digest": "78f8d03f5b110510de6ea1ab6528fca88e9337521d3ae96cbc9581ae3b63baf7",
+          "version": "empty:/0///0.06510416666666667,0.509765625,0.30505952380952384,0.3203125{\"welcome\":1,\"first\":12,\"dish\":20}",
+          "source": "maixcam2",
+          "static": false,
+          "status": "ready",
+          "next": 1797903692244,
+          "result": {
+            "input": {
+              "facts": {
+                "visible": null,
+                "seated": null,
+                "remains": null,
+                "conflict": false
+              },
+              "seat": null,
+              "order": null
+            },
+            "decision": {
+              "action": "wait",
+              "reason": "无在座人员且无订单，无法确认离席或接待",
+              "after": 10
+            },
+            "final": {
+              "action": "manual",
+              "title": "人工核对",
+              "why": "视觉证据不足，不变更桌况。",
+              "after": 30,
+              "dispatch": false
+            },
+            "model": "MiniCPM5-15B-A2.5B",
+            "ms": 816,
+            "raw": "{\"action\":\"wait\",\"reason\":\"无在座人员且无订单，无法确认离席或接待\",\"after\":10}",
+            "requestSha": "a2e5ff091c21f01755bc703a3fa37770dbfe1cdc54bfcb5220cb579d729580c0"
+          },
+          "token": "T03/empty://manual////",
+          "attempt": 0
+        }
+      },
+      {
+        "id": "T04",
+        "zone": "窗边",
+        "log": [],
+        "items": [],
+        "revision": 0,
+        "dirty": null,
+        "rect": [
+          0.11830357142857142,
+          0.20833333333333334,
+          0.25297619047619047,
+          0.265625
+        ],
+        "version": "empty:/0///0.11830357142857142,0.20833333333333334,0.25297619047619047,0.265625",
+        "station": null
+      },
+      {
+        "id": "T05",
+        "zone": "内厅",
+        "log": [],
+        "items": [],
+        "revision": 0,
+        "dirty": null,
+        "rect": [
+          0.6502976190476191,
+          0.4973958333333333,
+          0.30505952380952384,
+          0.3203125
+        ],
+        "version": "empty:/0///0.6502976190476191,0.4973958333333333,0.30505952380952384,0.3203125",
+        "station": null
+      },
+      {
+        "id": "T06",
+        "zone": "内厅",
+        "log": [],
+        "items": [],
+        "revision": 0,
+        "dirty": null,
+        "rect": [
+          0.7083333333333334,
+          0.34375,
+          0.25297619047619047,
+          0.265625
+        ],
+        "version": "empty:/0///0.7083333333333334,0.34375,0.25297619047619047,0.265625",
+        "station": null
+      },
+      {
+        "id": "T07",
+        "zone": "内厅",
+        "log": [],
+        "items": [],
+        "revision": 0,
+        "dirty": null,
+        "rect": [
+          0.5234375,
+          0.2838541666666667,
+          0.25297619047619047,
+          0.265625
+        ],
+        "version": "empty:/0///0.5234375,0.2838541666666667,0.25297619047619047,0.265625",
+        "station": null
+      },
+      {
+        "id": "T08",
+        "zone": "内厅",
+        "log": [],
+        "items": [],
+        "revision": 0,
+        "dirty": null,
+        "rect": [
+          0.6484375,
+          0.17838541666666666,
+          0.25297619047619047,
+          0.265625
+        ],
+        "version": "empty:/0///0.6484375,0.17838541666666666,0.25297619047619047,0.265625",
+        "station": null
+      }
+    ],
+    "history": [],
+    "mode": "live",
+    "speed": 1,
+    "fixture": false,
+    "now": 1797903664700,
+    "tasks": [],
+    "dispatch": false,
+    "agentOnline": true,
+    "camera": {
+      "camera": "maixcam2",
+      "host": "10.228.11.1",
+      "hasKey": true,
+      "tables": {
+        "T03": {
+          "digest": "78f8d03f5b110510de6ea1ab6528fca88e9337521d3ae96cbc9581ae3b63baf7",
+          "at": 1797903660496,
+          "seq": 1797903660548,
+          "crop": [
+            42,
+            245,
+            237,
+            398
+          ],
+          "device": "maixcam2@10.228.11.1#maixcam2-943c",
+          "firmware": "maixcam2-2026-11-20-maixpy-v4.12.6",
+          "temperature_c": 37.35,
+          "vision": {
+            "model": "MiniCPM-V-4.7-35B-A3B",
+            "ms": 874,
+            "facts": {
+              "clear": null,
+              "occupied": null,
+              "dirty": null,
+              "evidence": "图片为抽象画作局部，无清晰餐桌、人物或餐具细节，无法判断桌位状态。"
+            },
+            "error": null,
+            "sentSha": "78f8d03f5b110510de6ea1ab6528fca88e9337521d3ae96cbc9581ae3b63baf7",
+            "at": 1797903661423
+          }
+        }
+      }
+    }
+  }
+}

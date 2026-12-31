@@ -1,0 +1,130 @@
+{
+  "product": "xijian-live-verify",
+  "version": 1,
+  "startedAt": "2026-12-21T17:05:08.048Z",
+  "table": "T03",
+  "port": 5183,
+  "out": "/Volumes/外置/home/dev/xijian/shift/data/maixcam2-live/1797872708048",
+  "steps": {
+    "service": {
+      "ok": true,
+      "log": "http://127.0.0.1:5183 live"
+    },
+    "trigger": {
+      "ok": true,
+      "status": "ready",
+      "ms": 6759,
+      "stationStatus": "ready",
+      "resultModel": "MiniCPM5-15B-A2.5B",
+      "visionModel": "MiniCPM-V-4.7-35B-A3B",
+      "frameDigest": "be743d7052d0840981bd1429db5e7ff111fbb06a379ba82c51c08d1e8d1d692c",
+      "frameAt": 1797872713551,
+      "crop": [
+        42,
+        245,
+        237,
+        398
+      ],
+      "temperatureC": 40.35
+    },
+    "frame": {
+      "ok": true,
+      "bytes": 28027,
+      "sha256": "be743d7052d0840981bd1429db5e7ff111fbb06a379ba82c51c08d1e8d1d692c",
+      "file": "/Volumes/外置/home/dev/xijian/shift/data/maixcam2-live/1797872708048/frame.jpg"
+    },
+    "ui": {
+      "ok": true,
+      "modeBadge": "实机 CAM",
+      "button": [
+        "立即取帧 / 复评"
+      ],
+      "frameSrc": "/live/frame/T03?v=be743d7052d0",
+      "conclusion": "人工核对\n30 秒后建议复查\n\n视觉证据不足，不变更桌况。\n\n云端建议「等待」 · 端侧已拦截",
+      "context": "近期席位\n没有历史记录\n订单状态\n未绑定订单",
+      "imgOk": true,
+      "screenshot": "/Volumes/外置/home/dev/xijian/shift/data/maixcam2-live/1797872708048/live-ui.jpg"
+    },
+    "width1440": {
+      "scrollWidth": 1440
+    },
+    "width390": {
+      "scrollWidth": 390
+    },
+    "width320": {
+      "scrollWidth": 320
+    },
+    "autoPoll": {
+      "beforeSeq": 1797872713602,
+      "afterSeq": 1797872749656,
+      "stationStatus": "ready",
+      "resultModel": "MiniCPM5-15B-A2.5B",
+      "ms": 34553
+    },
+    "rateLimit": {
+      "toast": "取帧过快，稍后再试"
+    }
+  },
+  "assertions": {
+    "live_service_ready": {
+      "ok": true
+    },
+    "station_ready": {
+      "ok": true,
+      "detail": "{\"status\":\"ready\"}"
+    },
+    "real_vision_model_used": {
+      "ok": true,
+      "detail": "{\"vision\":\"MiniCPM-V-4.7-35B-A3B\",\"decision\":\"MiniCPM5-15B-A2.5B\"}"
+    },
+    "real_decision_and_protect": {
+      "ok": true
+    },
+    "live_frame_exposed": {
+      "ok": true
+    },
+    "frame_image_matches_digest": {
+      "ok": true,
+      "detail": "{\"status\":200,\"bytes\":28027,\"sha\":\"be743d7052d0\"}"
+    },
+    "no_horizontal_overflow_1440": {
+      "ok": true,
+      "detail": "1440"
+    },
+    "no_horizontal_overflow_390": {
+      "ok": true,
+      "detail": "390"
+    },
+    "no_horizontal_overflow_320": {
+      "ok": true,
+      "detail": "320"
+    },
+    "auto_fresh_frame_arrives": {
+      "ok": true,
+      "detail": "{\"beforeSeq\":1797872713602,\"afterSeq\":1797872749656,\"stationStatus\":\"ready\",\"resultModel\":\"MiniCPM5-15B-A2.5B\",\"ms\":34553}"
+    },
+    "ui_shows_live_mode": {
+      "ok": true,
+      "detail": "实机 CAM"
+    },
+    "ui_shows_frame": {
+      "ok": true,
+      "detail": "/live/frame/T03?v=be743d7052d0"
+    },
+    "ui_shows_suggestion": {
+      "ok": true,
+      "detail": "人工核对\n30 秒后建议复查\n\n视觉证据不足，不变更桌况。\n\n云端建议「等待」 · 端侧已拦截"
+    },
+    "ui_has_refresh_button": {
+      "ok": true,
+      "detail": "[\"立即取帧 / 复评\"]"
+    },
+    "browser_no_errors": {
+      "ok": true
+    }
+  },
+  "serviceLog": [
+    "http://127.0.0.1:5183 live"
+  ],
+  "finishedAt": "2026-12-21T17:05:52.540Z"
+}

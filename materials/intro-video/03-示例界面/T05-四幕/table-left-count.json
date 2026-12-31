@@ -1,0 +1,48 @@
+{
+  "endpoint": "https://api.modelbest.cn/v1/chat/completions",
+  "model": "MiniCPM-V-4.7-35B-A3B",
+  "prompt": "/no_think 只描述这一张图中央的桌面，不判断是否用过。只返回JSON，plates为可见圆形餐盘或碗的数量，cups为桌上可见饮用杯数，food为看见盘中食物或碎屑时true、确定没有为false、无法判断为null。数量不确定填null。evidence用不超过40个汉字记录可见依据。不要把调料罐或花瓶算成杯子。",
+  "maxTokens": 350,
+  "temperature": 0,
+  "requested": "2026-12-16T10:32:49.185Z",
+  "binding": "ea5779112699c8ecf0923935ed125bc7509646a1c3951e8f508db2555007ced8",
+  "sentSha": "e6c837732e6dde4bb1b65d514d8e18737b7bed190aaf2e1890ba2db6ad689789",
+  "bodySha": "6ebdece6a096b2d3ddd8d4d678499669ea1cf1afea37c4b977dd84de3b123952",
+  "sample": {
+    "id": "table-left",
+    "group": "table",
+    "source": "frames/T05-left.jpg",
+    "width": 1000,
+    "height": 700,
+    "rect": [
+      150,
+      98,
+      700,
+      560
+    ],
+    "input": "review/media/table-left.jpg",
+    "sourceSha": "349d5a7c72164bb481290fcc8e7bdf03708464907c306572f056da4587b62783",
+    "sha": "e6c837732e6dde4bb1b65d514d8e18737b7bed190aaf2e1890ba2db6ad689789",
+    "video": null
+  },
+  "status": 200,
+  "responseModel": "MiniCPM-V-4.7-35B-A3B",
+  "usage": {
+    "prompt_tokens": 1408,
+    "total_tokens": 1468,
+    "completion_tokens": 60,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "created_cache_tokens": 1088,
+      "multimodal_tokens": {
+        "image": 1274
+      }
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  },
+  "finish": "stop",
+  "raw": "{\n  \"plates\": 3,\n  \"cups\": 2,\n  \"food\": true,\n  \"evidence\": \"可见3个圆形餐盘，内有食物；2个白色饮用杯；无调料罐或花瓶计入杯子。\"\n}",
+  "ms": 962
+}
